@@ -47,7 +47,7 @@ async def close_pool() -> None:
 
     try:
         await asyncio.wait_for(_pool.close(), timeout=POOL_CLOSE_TIMEOUT)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("pool_close_timeout", timeout=POOL_CLOSE_TIMEOUT)
         _pool.terminate()
 

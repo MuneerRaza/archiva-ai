@@ -55,7 +55,8 @@ async def check_model_base_url(url: str | None) -> None:
     host = parts.hostname
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(
-            host, parts.port or (443 if parts.scheme == "https" else 80),
+            host,
+            parts.port or (443 if parts.scheme == "https" else 80),
             type=socket.SOCK_STREAM,
         )
     except socket.gaierror:

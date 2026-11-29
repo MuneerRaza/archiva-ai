@@ -1,34 +1,36 @@
-"""LLM processing steps — called by the pipeline when workspace settings enable them."""
+"""LLM steps of the processing pipeline: summary and overview, via pydantic-ai."""
 
 import re
 
-from app.logging import get_logger
-from app.services.llm.base import LLMProvider
+from pydantic_ai import Agent
+from pydantic_ai.capabilities import RetryOnModelErrors
+from pydantic_ai.models import Model
+
 from app.services.processing.prompts import (
+    _CONTENT_FOCUS_INSTRUCTIONS,
     OVERVIEW_PROMPT,
     OVERVIEW_SYSTEM,
     SUMMARIZE_PROMPTS,
     SUMMARIZE_SYSTEM,
-    _CONTENT_FOCUS_INSTRUCTIONS,
 )
-
-logger = get_logger(__name__)
 
 MIN_CONTENT_LENGTH = 100
 
+# Models that put reasoning inline in their text (not as a thinking part).
 _THINKING_TAGS_RE = re.compile(
-    r"<(?:think|thinking|reasoning)>.*?</(?:think|thinking|reasoning)>",
-    re.DOTALL,
+    r"<(think|thinking|reasoning)>.*?</\1>", re.DOTALL,
 )
 
 
-def _strip_thinking_tags(text: str) -> str:
-    return _THINKING_TAGS_RE.sub("", text).strip()
+async def _complete(model: Model, system: str, prompt: str) -> str:
+    agent = Agent(model, instructions=system, capabilities=[RetryOnModelErrors()])
+    result = await agent.run(prompt)
+    return _THINKING_TAGS_RE.sub("", result.output).strip()
 
 
 async def generate_summary(
     text: str,
-    provider: LLMProvider,
+    model: Model,
     length: str = "medium",
     custom_instructions: str = "",
 ) -> str:
@@ -37,17 +39,12 @@ async def generate_summary(
     template = SUMMARIZE_PROMPTS.get(length, SUMMARIZE_PROMPTS["medium"])
     instructions_block = f"\nAdditional instructions: {custom_instructions}\n" if custom_instructions else ""
     prompt = template.format(
-        text=text,
-        instructions=instructions_block,
-        content_focus=_CONTENT_FOCUS_INSTRUCTIONS,
+        text=text, instructions=instructions_block, content_focus=_CONTENT_FOCUS_INSTRUCTIONS,
     )
-    result = await provider.generate(prompt, system=SUMMARIZE_SYSTEM)
-    return _strip_thinking_tags(result)
+    return await _complete(model, SUMMARIZE_SYSTEM, prompt)
 
 
-async def generate_overview(text: str, provider: LLMProvider) -> str:
+async def generate_overview(text: str, model: Model) -> str:
     if len(text.strip()) < MIN_CONTENT_LENGTH:
         return ""
-    prompt = OVERVIEW_PROMPT.format(text=text)
-    result = await provider.generate(prompt, system=OVERVIEW_SYSTEM)
-    return _strip_thinking_tags(result)
+    return await _complete(model, OVERVIEW_SYSTEM, OVERVIEW_PROMPT.format(text=text))

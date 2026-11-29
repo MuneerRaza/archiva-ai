@@ -2,7 +2,7 @@ import pytest
 
 from app.config import settings
 from app.exceptions import ValidationError
-from app.services.llm.url_guard import check_model_base_url
+from app.services.ai.url_guard import check_model_base_url
 
 
 @pytest.fixture

@@ -2,46 +2,45 @@ import asyncio
 import re
 from pathlib import Path
 
-from app.services.processing.extractors.base import Extractor, ExtractionResult, TableData
+from app.services.processing.extractors.base import ExtractionResult, Extractor, TableData
 from app.services.processing.extractors.text import _detect_language
 
 
 def _extract_docx_sync(file_path: Path) -> ExtractionResult:
     from docx import Document
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     doc = Document(str(file_path))
     paragraphs: list[str] = []
     tables: list[TableData] = []
     headings: list[dict] = []
 
-    for para in doc.paragraphs:
-        if para.text.strip():
-            paragraphs.append(para.text)
-
-        # Detect headings from paragraph style
-        style_name = para.style.name if para.style else ""
-        if style_name.startswith("Heading"):
-            match = re.search(r"(\d+)$", style_name)
-            level = int(match.group(1)) if match else 1
-            title = para.text.strip()
-            if title:
-                headings.append({"title": title, "level": level})
-        elif style_name == "Title":
-            title = para.text.strip()
-            if title:
-                headings.insert(0, {"title": title, "level": 0})
-
-    for table in doc.tables:
-        rows_data: list[list[str]] = []
-        for row in table.rows:
-            rows_data.append([cell.text.strip() for cell in row.cells])
-
-        if not rows_data:
-            continue
-
-        headers = rows_data[0]
-        data_rows = rows_data[1:] if len(rows_data) > 1 else []
-        tables.append(TableData(headers=headers, rows=data_rows))
+    # Walk the body in order so table text lands where it appears in the document.
+    for child in doc.element.body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            para = Paragraph(child, doc)
+            if para.text.strip():
+                paragraphs.append(para.text)
+            style_name = para.style.name if para.style else ""
+            if style_name.startswith("Heading"):
+                match = re.search(r"(\d+)$", style_name)
+                level = int(match.group(1)) if match else 1
+                title = para.text.strip()
+                if title:
+                    headings.append({"title": title, "level": level})
+            elif style_name == "Title":
+                title = para.text.strip()
+                if title:
+                    headings.insert(0, {"title": title, "level": 0})
+        elif tag == "tbl":
+            table = Table(child, doc)
+            rows_data = [[cell.text.strip() for cell in row.cells] for row in table.rows]
+            if not rows_data:
+                continue
+            tables.append(TableData(headers=rows_data[0], rows=rows_data[1:]))
+            paragraphs.append("\n".join(" | ".join(r) for r in rows_data))
 
     raw_text = "\n\n".join(paragraphs)
     words = raw_text.split()

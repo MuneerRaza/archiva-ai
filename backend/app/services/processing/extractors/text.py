@@ -3,7 +3,7 @@ from pathlib import Path
 
 import aiofiles
 
-from app.services.processing.extractors.base import Extractor, ExtractionResult
+from app.services.processing.extractors.base import ExtractionResult, Extractor
 
 
 # Simple heuristic: check for common character ranges
@@ -63,7 +63,7 @@ MAX_TEXT_CHARS = 5_000_000
 class TextExtractor(Extractor):
     async def extract(self, file_path: Path, mime_type: str) -> ExtractionResult:
         # Explicit UTF-8: the container's locale may not be.
-        async with aiofiles.open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        async with aiofiles.open(file_path, encoding="utf-8", errors="replace") as f:
             raw_text = await f.read(MAX_TEXT_CHARS + 1)
         if len(raw_text) > MAX_TEXT_CHARS:
             raw_text = (

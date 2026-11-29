@@ -85,12 +85,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.services.processing.worker import worker
     try:
         await asyncio.wait_for(worker.stop(), timeout=5.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning("worker_stop_timeout")
 
     # Close shared HTTP clients for LLM providers
-    from app.services.llm.clients import close_all as close_llm_clients
-    await close_llm_clients()
+    from app.services.ai.models import close_http_clients
+    await close_http_clients()
 
     await close_pool()
     logger.info("archiva_shutdown")

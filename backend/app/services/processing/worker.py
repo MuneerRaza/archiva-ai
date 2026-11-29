@@ -84,22 +84,21 @@ class ProcessingWorker:
         queued again.
         """
         pool = get_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                await conn.execute(
-                    """
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
                     UPDATE processing_jobs
                     SET status = 'failed', completed_at = NOW(),
                         error_message = 'Interrupted by a server restart; requeued'
                     WHERE status IN ('queued', 'running')
                     """
-                )
-                rows = await conn.fetch(
-                    """
+            )
+            rows = await conn.fetch(
+                """
                     SELECT id, workspace_id, storage_key, mime_type
                     FROM files WHERE status = 'processing'
                     """
-                )
+            )
         for row in rows:
             await self._queue_processing(FileUploaded(
                 file_id=row["id"],
@@ -122,31 +121,30 @@ class ProcessingWorker:
                 FileStatus.PROCESSING,
             )
 
-        async with self._semaphore:
-            async with pool.acquire() as conn:
-                # Fetch workspace settings
-                ws_row = await conn.fetchrow(
-                    "SELECT settings FROM workspaces WHERE id = $1",
-                    event.workspace_id,
-                )
-                from app.models.workspace import WorkspaceSettingsModel
-                ws_settings = WorkspaceSettingsModel()
-                if ws_row and ws_row["settings"]:
-                    import json
-                    settings_raw = ws_row["settings"]
-                    if isinstance(settings_raw, str):
-                        settings_raw = json.loads(settings_raw)
-                    ws_settings = WorkspaceSettingsModel.model_validate(settings_raw)
+        async with self._semaphore, pool.acquire() as conn:
+            # Fetch workspace settings
+            ws_row = await conn.fetchrow(
+                "SELECT settings FROM workspaces WHERE id = $1",
+                event.workspace_id,
+            )
+            from app.models.workspace import WorkspaceSettingsModel
+            ws_settings = WorkspaceSettingsModel()
+            if ws_row and ws_row["settings"]:
+                import json
+                settings_raw = ws_row["settings"]
+                if isinstance(settings_raw, str):
+                    settings_raw = json.loads(settings_raw)
+                ws_settings = WorkspaceSettingsModel.model_validate(settings_raw)
 
-                pipeline = ProcessingPipeline(conn)
-                await pipeline.process_file(
-                    file_id=event.file_id,
-                    workspace_id=event.workspace_id,
-                    storage_key=event.storage_key,
-                    mime_type=event.mime_type,
-                    workspace_settings=ws_settings,
-                    step_overrides=event.step_overrides,
-                )
+            pipeline = ProcessingPipeline(conn)
+            await pipeline.process_file(
+                file_id=event.file_id,
+                workspace_id=event.workspace_id,
+                storage_key=event.storage_key,
+                mime_type=event.mime_type,
+                workspace_settings=ws_settings,
+                step_overrides=event.step_overrides,
+            )
 
 
 # Global singleton

@@ -17,6 +17,7 @@ class AIModelProvider(StrEnum):
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
     GROQ = "groq"
+    OPENROUTER = "openrouter"
 
 
 class AIModelCapability(StrEnum):
@@ -91,6 +92,8 @@ class AIModelTestRequest(BaseModel):
     model: str
     base_url: str = ""
     api_key: str | None = None
+    # When editing a saved model with the key field left blank, test with its stored key.
+    model_id: uuid.UUID | None = None
 
 
 class AIModelTestResult(BaseModel):

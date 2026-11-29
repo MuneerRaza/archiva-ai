@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 
 import asyncpg
+from pydantic_ai.models import Model
 
 from app.logging import get_logger
 from app.models.file import FileStatus
@@ -16,6 +17,7 @@ from app.models.workspace import (
 )
 from app.repositories.ai_model import AIModelRepository
 from app.repositories.processing import ProcessingRepository
+from app.services.ai.models import context_window, model_from_row
 from app.services.processing.category import resolve_file_category
 from app.services.processing.events import (
     ProcessingCompleted,
@@ -312,41 +314,18 @@ class ProcessingPipeline:
             steps_result[ProcessingStep.TRANSCRIPTION] = f"failed: {_short_error(e)}"
             return None
 
-    async def _get_llm_provider(self, ingestion: IngestionSettings, file_id: uuid.UUID):
-        if not ingestion.summary_model_id:
-            logger.info("no_summary_model_configured", file_id=str(file_id))
+    async def _get_model(self, model_id: str | None, file_id: uuid.UUID) -> Model | None:
+        """The pydantic-ai model for a configured model id, if it belongs to the file's org."""
+        if not model_id:
             return None
-
         try:
-            ai_repo = AIModelRepository(self._conn)
-            row = await ai_repo.get_for_file(uuid.UUID(ingestion.summary_model_id), file_id)
-            if not row:
-                logger.warning("summary_model_not_found", file_id=str(file_id), model_id=ingestion.summary_model_id)
-                return None
-
-            from app.services.llm.factory import get_llm_provider_from_model
-            return get_llm_provider_from_model(row)
-        except Exception:
-            logger.warning("llm_provider_unavailable", file_id=str(file_id))
+            row = await AIModelRepository(self._conn).get_for_file(uuid.UUID(model_id), file_id)
+        except ValueError:
+            row = None
+        if not row:
+            logger.warning("processing_model_not_found", file_id=str(file_id), model_id=model_id)
             return None
-
-    async def _get_overview_llm_provider(self, ingestion: IngestionSettings, file_id: uuid.UUID):
-        if not ingestion.overview_model_id:
-            logger.info("no_overview_model_configured", file_id=str(file_id))
-            return None
-
-        try:
-            ai_repo = AIModelRepository(self._conn)
-            row = await ai_repo.get_for_file(uuid.UUID(ingestion.overview_model_id), file_id)
-            if not row:
-                logger.warning("overview_model_not_found", file_id=str(file_id), model_id=ingestion.overview_model_id)
-                return None
-
-            from app.services.llm.factory import get_llm_provider_from_model
-            return get_llm_provider_from_model(row)
-        except Exception:
-            logger.warning("overview_llm_provider_unavailable", file_id=str(file_id))
-            return None
+        return model_from_row(row)
 
     async def _run_llm_summary(
         self,
@@ -356,13 +335,13 @@ class ProcessingPipeline:
         steps_result: dict[str, str],
     ) -> str | None:
         """Generate a summary from raw_text. Returns the summary text or None."""
-        text = raw_text[:10000]
-        if not text.strip():
+        model = await self._get_model(ingestion.summary_model_id, file_id)
+        if not model:
             steps_result[ProcessingStep.SUMMARY] = "skipped"
             return None
-
-        provider = await self._get_llm_provider(ingestion, file_id)
-        if not provider:
+        # Use up to half the model's context window (at most 60k chars).
+        text = raw_text[: min(60_000, context_window(model) * 2)]
+        if not text.strip():
             steps_result[ProcessingStep.SUMMARY] = "skipped"
             return None
 
@@ -370,7 +349,7 @@ class ProcessingPipeline:
             from app.services.processing.llm_steps import generate_summary
             summary = await generate_summary(
                 text,
-                provider,
+                model,
                 length=ingestion.summary_length.value,
                 custom_instructions=ingestion.summary_instructions,
             )
@@ -398,14 +377,14 @@ class ProcessingPipeline:
             steps_result[ProcessingStep.OVERVIEW] = "skipped"
             return
 
-        provider = await self._get_overview_llm_provider(ingestion, file_id)
-        if not provider:
+        model = await self._get_model(ingestion.overview_model_id, file_id)
+        if not model:
             steps_result[ProcessingStep.OVERVIEW] = "skipped"
             return
 
         try:
             from app.services.processing.llm_steps import generate_overview
-            overview = await generate_overview(text, provider)
+            overview = await generate_overview(text, model)
             await self._repo.upsert_file_content(file_id=file_id, overview=overview)
             steps_result[ProcessingStep.OVERVIEW] = "completed"
         except Exception as e:

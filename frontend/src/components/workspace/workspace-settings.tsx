@@ -77,6 +77,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic",
   gemini: "Gemini",
   groq: "Groq",
+  openrouter: "OpenRouter",
 };
 
 const LANGUAGES = [

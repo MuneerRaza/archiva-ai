@@ -2,9 +2,8 @@ import asyncio
 import re
 from pathlib import Path
 
-from app.services.processing.extractors.base import Extractor, ExtractionResult, TableData
+from app.services.processing.extractors.base import ExtractionResult, Extractor, TableData
 from app.services.processing.extractors.text import _detect_language
-
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
@@ -123,7 +122,8 @@ def _extract_pdf_sync(file_path: Path) -> ExtractionResult:
         md_text = pymupdf4llm.to_markdown(str(file_path))
         structure = _extract_structure_from_markdown(md_text, pages_text)
 
-    raw_text = "\n\n".join(pages_text)
+    # Pages are separated by a form-feed line so the agent can cite page numbers.
+    raw_text = "\n\f\n".join(t.rstrip("\n") for t in pages_text)
     words = raw_text.split()
 
     return ExtractionResult(

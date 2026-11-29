@@ -5,8 +5,14 @@ import uuid
 
 import asyncpg
 
-from app.models.agent import MessageRole, SessionStatus
+from app.models.agent import MessageRole
 from app.repositories.base import BaseRepository
+
+# Everything but the (large) conversation snapshot.
+_MESSAGE_COLUMNS = (
+    "id, session_id, role, content, tool_name, tool_args, tool_result, "
+    "token_count, thinking, tool_call_id, created_at"
+)
 
 
 class AgentRepository(BaseRepository):
@@ -81,14 +87,36 @@ class AgentRepository(BaseRepository):
             title,
         )
 
-    async def set_session_status(
-        self, session_id: uuid.UUID, status: SessionStatus,
-    ) -> None:
-        await self._conn.execute(
-            "UPDATE agent_sessions SET status = $2 WHERE id = $1",
+    async def claim_session(self, session_id: uuid.UUID, workspace_id: uuid.UUID) -> bool:
+        """Mark a chat as answering. False if it doesn't exist or is already answering."""
+        return await self._conn.fetchval(
+            """
+            UPDATE agent_sessions SET status = 'streaming', updated_at = NOW()
+            WHERE id = $1 AND workspace_id = $2 AND status <> 'streaming'
+            RETURNING TRUE
+            """,
             session_id,
-            status,
+            workspace_id,
+        ) or False
+
+    async def release_session(self, session_id: uuid.UUID) -> None:
+        await self._conn.execute(
+            "UPDATE agent_sessions SET status = 'idle' WHERE id = $1", session_id,
         )
+
+    async def get_latest_conversation(self, session_id: uuid.UUID) -> str | None:
+        """The model's memory for the next turn: the newest saved conversation."""
+        value = await self._conn.fetchval(
+            """
+            SELECT conversation FROM agent_messages
+            WHERE session_id = $1 AND conversation IS NOT NULL
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            session_id,
+        )
+        if value is None:
+            return None
+        return value if isinstance(value, str) else json.dumps(value)
 
     async def delete_session(
         self, session_id: uuid.UUID, workspace_id: uuid.UUID,
@@ -113,14 +141,15 @@ class AgentRepository(BaseRepository):
         token_count: int | None = None,
         thinking: str | None = None,
         tool_call_id: str | None = None,
+        conversation: str | None = None,
     ) -> asyncpg.Record:
         return await self._conn.fetchrow(
-            """
+            f"""
             INSERT INTO agent_messages
                 (session_id, role, content, tool_name, tool_args, tool_result,
-                 token_count, thinking, tool_call_id)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)
-            RETURNING *
+                 token_count, thinking, tool_call_id, conversation)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10::jsonb)
+            RETURNING {_MESSAGE_COLUMNS}
             """,
             session_id,
             role,
@@ -131,6 +160,7 @@ class AgentRepository(BaseRepository):
             token_count,
             thinking,
             tool_call_id,
+            conversation,
         )
 
     async def get_messages(
@@ -138,9 +168,9 @@ class AgentRepository(BaseRepository):
     ) -> list[asyncpg.Record]:
         """The newest `limit` messages, oldest first."""
         return await self._conn.fetch(
-            """
+            f"""
             SELECT * FROM (
-                SELECT * FROM agent_messages
+                SELECT {_MESSAGE_COLUMNS} FROM agent_messages
                 WHERE session_id = $1
                 ORDER BY created_at DESC
                 LIMIT $2

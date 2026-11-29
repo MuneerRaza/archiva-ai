@@ -1,7 +1,7 @@
 import asyncio
 from pathlib import Path
 
-from app.services.processing.extractors.base import Extractor, ExtractionResult, TableData
+from app.services.processing.extractors.base import ExtractionResult, Extractor, TableData
 
 
 def _extract_spreadsheet_sync(file_path: Path) -> ExtractionResult:
@@ -36,10 +36,10 @@ def _extract_spreadsheet_sync(file_path: Path) -> ExtractionResult:
         # Build text representation
         text_parts.append(f"Sheet: {sheet_name}")
         text_parts.append(" | ".join(headers))
-        for row in data_rows[:50]:  # Limit text representation
+        # Every row goes into the text so grep finds any value; query_table
+        # works on the same rows as a real table.
+        for row in data_rows:
             text_parts.append(" | ".join(row))
-        if len(data_rows) > 50:
-            text_parts.append(f"... ({len(data_rows) - 50} more rows)")
         text_parts.append("")
 
     wb.close()

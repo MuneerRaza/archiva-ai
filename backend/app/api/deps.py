@@ -5,6 +5,7 @@ from typing import Annotated
 import asyncpg
 import httpx
 from fastapi import Depends, Path, Request
+
 from app.auth import JWTError, jwks_client
 from app.cache import TTLCache
 from app.database import get_pool

@@ -103,7 +103,7 @@ export interface IngestionSettings {
   video: VideoSettings;
 }
 
-export type LLMProvider = "ollama" | "vllm" | "openai" | "anthropic" | "gemini" | "groq";
+export type LLMProvider = "ollama" | "vllm" | "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
 
 export type ThinkingMode = "none" | "toggle" | "budget" | "always_budget";
 
@@ -208,6 +208,8 @@ export interface AIModelTestRequest {
   model: string;
   base_url?: string;
   api_key?: string;
+  /** Editing a saved model with the key left blank: test with its stored key. */
+  model_id?: string;
 }
 
 export interface AIModelTestResult {

@@ -191,7 +191,7 @@ class FileRepository(BaseRepository):
             return False
         set_clauses = ", ".join(f"{f} = NULL" for f in allowed)
         result = await self._conn.execute(
-            f"UPDATE file_contents SET {set_clauses}, updated_at = NOW() "  # noqa: S608
+            f"UPDATE file_contents SET {set_clauses}, updated_at = NOW() "
             "WHERE file_id = $1",
             file_id,
         )

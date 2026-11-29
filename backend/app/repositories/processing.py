@@ -7,7 +7,6 @@ from app.models.file import FileStatus
 from app.models.processing import ProcessingStatus
 from app.repositories.base import BaseRepository
 
-
 # Postgres caps a tsvector at 1 MB, so full-text search indexes only the
 # start of very large documents. The full text is still stored and readable.
 TSV_MAX_CHARS = 200_000

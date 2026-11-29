@@ -18,10 +18,8 @@ from app.models.ai_model import (
 from app.models.responses import DataResponse, ListResponse, Pagination
 from app.repositories.ai_model import AIModelRepository
 from app.repositories.workspace import WorkspaceRepository
-from app.services.agent.capabilities import detect_all_capabilities
-from app.services.agent.session_cache import invalidate_all_sessions
-from app.services.llm.factory import get_llm_provider
-from app.services.llm.url_guard import check_model_base_url
+from app.services.ai.models import detect_capabilities, test_model
+from app.services.ai.url_guard import check_model_base_url
 
 logger = get_logger(__name__)
 
@@ -104,7 +102,6 @@ async def update_ai_model(
     )
     if not row:
         raise NotFoundError("AI model", str(model_id))
-    invalidate_all_sessions()
     return DataResponse(data=AIModelResponse.from_row(row))
 
 
@@ -120,7 +117,6 @@ async def delete_ai_model(
     deleted = await repo.delete(model_id, org_id=org_id)
     if not deleted:
         raise NotFoundError("AI model", str(model_id))
-    invalidate_all_sessions()
 
 
 _TRANSCRIPTION_PROVIDER_URLS = {
@@ -163,38 +159,34 @@ async def test_ai_model(
     conn: DbConn,
     user: CurrentUser,
 ) -> DataResponse[AIModelTestResult]:
-    await _get_org_id(conn, user)  # only org members may make the server call out
+    org_id = await _get_org_id(conn, user)  # only org members may make the server call out
     await check_model_base_url(body.base_url)
+
+    api_key = body.api_key or ""
+    if not api_key and body.model_id:
+        saved = await AIModelRepository(conn).get_by_id(body.model_id)
+        if not saved or saved["org_id"] != org_id:
+            raise NotFoundError("AI model", str(body.model_id))
+        api_key = saved["api_key"] or ""
+
     if body.model_type == ModelType.TRANSCRIPTION:
         success, message = await _test_transcription_model(
-            body.provider, body.model, body.base_url or "", body.api_key or "",
+            body.provider, body.model, body.base_url or "", api_key,
         )
-        result = AIModelTestResult(success=success, error=message if not success else None)
-        return DataResponse(data=result)
+        return DataResponse(data=AIModelTestResult(success=success, error=None if success else message))
 
-    provider = get_llm_provider({
-        "provider": body.provider.value,
-        "model": body.model,
-        "base_url": body.base_url,
-        "api_key": body.api_key or "",
-    })
-    success, message = await provider.test_connection()
-
+    success, message = await test_model(body.provider, body.model, body.base_url or "", api_key)
     capabilities: list[str] = []
     if success:
         try:
-            capabilities = await detect_all_capabilities(
-                body.provider.value, body.model, body.base_url,
+            capabilities = await detect_capabilities(
+                body.provider, body.model, body.base_url or "", api_key,
             )
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             logger.warning("capability_detection_failed", error=str(exc))
-
-    result = AIModelTestResult(
-        success=success,
-        error=message if not success else None,
-        capabilities=capabilities,
-    )
-    return DataResponse(data=result)
+    return DataResponse(data=AIModelTestResult(
+        success=success, error=None if success else message, capabilities=capabilities,
+    ))
 
 
 @router.post(
@@ -215,8 +207,9 @@ async def refresh_capabilities(
     await check_model_base_url(existing["base_url"])
 
     try:
-        caps = await detect_all_capabilities(
-            existing["provider"], existing["model"], existing["base_url"] or "",
+        caps = await detect_capabilities(
+            AIModelProvider(existing["provider"]), existing["model"], existing["base_url"] or "",
+            existing["api_key"] or "",
         )
     except (httpx.ConnectError, httpx.TimeoutException) as exc:
         logger.warning("refresh_capabilities_failed", model_id=str(model_id), error=str(exc))

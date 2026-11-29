@@ -36,6 +36,7 @@ const PROVIDERS: { value: LLMProvider; label: string }[] = [
   { value: "anthropic", label: "Anthropic" },
   { value: "gemini", label: "Gemini" },
   { value: "groq", label: "Groq" },
+  { value: "openrouter", label: "OpenRouter" },
 ];
 
 const MODEL_TYPES: { value: AIModelType; label: string }[] = [
@@ -49,7 +50,9 @@ const DEFAULT_BASE_URLS: Record<string, string> = {
 };
 
 const NEEDS_BASE_URL = new Set(["ollama", "vllm"]);
-const NEEDS_API_KEY = new Set(["openai", "anthropic", "gemini", "groq"]);
+const NEEDS_API_KEY = new Set(["openai", "anthropic", "gemini", "groq", "openrouter"]);
+/** Self-hosted servers usually need no key, but some do (Ollama Cloud: https://ollama.com). */
+const OPTIONAL_API_KEY = new Set(["ollama", "vllm"]);
 
 interface AIModelDialogProps {
   open: boolean;
@@ -119,6 +122,7 @@ export function AIModelDialog({ open, onOpenChange, editModel }: AIModelDialogPr
         model,
         base_url: baseUrl || DEFAULT_BASE_URLS[provider] || "",
         api_key: apiKey || undefined,
+        model_id: isEditing && !apiKey ? editModel.id : undefined,
       },
       {
         onSuccess: (res) => {
@@ -177,7 +181,7 @@ export function AIModelDialog({ open, onOpenChange, editModel }: AIModelDialogPr
   }
 
   const showBaseUrl = NEEDS_BASE_URL.has(provider);
-  const showApiKey = NEEDS_API_KEY.has(provider);
+  const showApiKey = NEEDS_API_KEY.has(provider) || OPTIONAL_API_KEY.has(provider);
   const canSave = label.trim() && model.trim();
   const saving = createModel.isPending || updateModel.isPending;
 
@@ -253,7 +257,7 @@ export function AIModelDialog({ open, onOpenChange, editModel }: AIModelDialogPr
 
           {showApiKey && (
             <div className="space-y-2">
-              <Label>API Key</Label>
+              <Label>API Key{OPTIONAL_API_KEY.has(provider) ? " (optional)" : ""}</Label>
               <Input
                 type="password"
                 value={apiKey}

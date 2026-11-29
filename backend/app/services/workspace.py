@@ -5,7 +5,6 @@ from app.logging import get_logger
 from app.models.auth import AuthUser
 from app.models.workspace import WorkspaceCreate, WorkspaceResponse, WorkspaceUpdate
 from app.repositories.workspace import WorkspaceRepository
-from app.services.agent.session_cache import invalidate_all_sessions
 from app.services.provisioning import DEFAULT_WORKSPACE_SETTINGS
 
 logger = get_logger(__name__)
@@ -89,10 +88,6 @@ class WorkspaceService:
         )
         if row is None:
             raise NotFoundError("Workspace", str(workspace_id))
-
-        # Settings change may affect agent config — invalidate session caches
-        if data.settings is not None:
-            invalidate_all_sessions()
 
         logger.info(
             "workspace_updated",

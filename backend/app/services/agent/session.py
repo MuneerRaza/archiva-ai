@@ -7,7 +7,6 @@ import asyncpg
 from app.logging import get_logger
 from app.models.agent import AgentMessageResponse, AgentSessionDetail, AgentSessionResponse
 from app.repositories.agent import AgentRepository
-from app.services.agent.session_cache import invalidate_session
 
 logger = get_logger(__name__)
 
@@ -52,7 +51,6 @@ class SessionService:
         session_id: uuid.UUID,
         workspace_id: uuid.UUID,
     ) -> bool:
-        invalidate_session(session_id)
         return await self._repo.delete_session(session_id, workspace_id)
 
     async def update_title(
@@ -79,7 +77,8 @@ class SessionService:
         session = await self._repo.get_session(session_id, workspace_id)
         if not session:
             return -1
-        invalidate_session(session_id)
         return await self._repo.delete_messages_after(
-            session_id, after_message_id, inclusive=inclusive,
+            session_id,
+            after_message_id,
+            inclusive=inclusive,
         )
