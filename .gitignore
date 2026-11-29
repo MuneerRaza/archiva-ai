@@ -54,3 +54,7 @@ GEMINI.md
 
 # Playwright MCP screenshots and logs
 .playwright-mcp/
+
+# Local assistant notes
+CLAUDE.md
+frontend/AGENTS.md

@@ -55,10 +55,17 @@ class ProcessingRepository(BaseRepository):
         """
         return await self._conn.fetchrow(query, *values)
 
-    async def get_job_by_file(self, file_id: uuid.UUID) -> asyncpg.Record | None:
+    async def get_job_by_file(
+        self, file_id: uuid.UUID, workspace_id: uuid.UUID
+    ) -> asyncpg.Record | None:
         return await self._conn.fetchrow(
-            "SELECT * FROM processing_jobs WHERE file_id = $1 ORDER BY created_at DESC LIMIT 1",
+            """
+            SELECT * FROM processing_jobs
+            WHERE file_id = $1 AND workspace_id = $2
+            ORDER BY created_at DESC LIMIT 1
+            """,
             file_id,
+            workspace_id,
         )
 
     async def get_active_jobs(

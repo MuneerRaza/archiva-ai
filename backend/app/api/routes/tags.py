@@ -63,7 +63,7 @@ async def get_file_tags(
     conn: DbConn,
 ) -> list[TagResponse]:
     repo = _get_repo(conn)
-    rows = await repo.get_file_tags(file_id)
+    rows = await repo.get_file_tags(file_id, workspace_id)
     return [TagResponse.from_row(r) for r in rows]
 
 
@@ -75,7 +75,8 @@ async def add_tag_to_file(
     conn: DbConn,
 ) -> None:
     repo = _get_repo(conn)
-    await repo.add_to_file(file_id, tag_id)
+    if not await repo.add_to_file(file_id, tag_id, workspace_id):
+        raise NotFoundError("File or tag", f"{file_id}/{tag_id}")
 
 
 @router.delete("/files/{file_id}/{tag_id}", status_code=204)
@@ -86,4 +87,4 @@ async def remove_tag_from_file(
     conn: DbConn,
 ) -> None:
     repo = _get_repo(conn)
-    await repo.remove_from_file(file_id, tag_id)
+    await repo.remove_from_file(file_id, tag_id, workspace_id)

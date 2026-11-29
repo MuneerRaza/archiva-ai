@@ -159,6 +159,15 @@ class FileRepository(BaseRepository):
         """
         return await self._conn.fetchrow(query, file_id, workspace_id, *values)
 
+    async def folder_in_workspace(
+        self, folder_id: uuid.UUID, workspace_id: uuid.UUID,
+    ) -> bool:
+        return await self._conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM folders WHERE id = $1 AND workspace_id = $2)",
+            folder_id,
+            workspace_id,
+        )
+
     async def delete(self, file_id: uuid.UUID, workspace_id: uuid.UUID) -> str | None:
         """Delete a file and return its storage_key, or None if not found."""
         return await self._conn.fetchval(

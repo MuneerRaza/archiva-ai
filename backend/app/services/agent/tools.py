@@ -156,7 +156,7 @@ async def get_info(
             return f"Error: File {file_id} not found in this workspace."
 
         content = await file_repo.get_content(fid)
-        tag_rows = await tag_repo.get_file_tags(fid)
+        tag_rows = await tag_repo.get_file_tags(fid, deps.workspace_id)
         tags = [r["name"] for r in tag_rows]
 
         status = row["status"]
@@ -175,7 +175,7 @@ async def get_info(
 
         # Show per-step failures from latest processing job
         proc_repo = ProcessingRepository(conn)
-        job = await proc_repo.get_job_by_file(fid)
+        job = await proc_repo.get_job_by_file(fid, deps.workspace_id)
         if job and job["steps"]:
             import json as _json
             steps = job["steps"]

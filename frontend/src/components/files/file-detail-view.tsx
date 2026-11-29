@@ -21,7 +21,7 @@ import { TextViewer } from "@/components/files/viewers/text-viewer";
 import { VideoPlayer } from "@/components/files/viewers/video-player";
 
 import { useFileDetail } from "@/lib/queries/file-detail";
-import { useUpdateFile } from "@/lib/queries/files";
+import { useFileDownloadUrl, useUpdateFile } from "@/lib/queries/files";
 import { getViewerType, type ViewerType } from "@/lib/viewer-utils";
 import { useUIStore } from "@/stores/ui-store";
 
@@ -29,9 +29,6 @@ const PdfViewer = dynamic(
   () => import("@/components/files/viewers/pdf-viewer").then((m) => m.PdfViewer),
   { ssr: false, loading: () => <div className="flex flex-1 items-center justify-center"><div className="h-6 w-6 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" /></div> },
 );
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL?.trim() ?? "";
-const API_ROOT = API_BASE ? `${API_BASE}/api` : "/api";
 
 export interface NavigateTarget {
   page?: number;
@@ -56,7 +53,14 @@ function getExtension(name: string): string {
 }
 
 export function FileDetailView({ workspaceId, fileId }: FileDetailViewProps) {
-  const { data: detail, isLoading, error } = useFileDetail(workspaceId, fileId);
+  const { data: detail, isLoading: detailLoading, error: detailError } = useFileDetail(workspaceId, fileId);
+  const { data: fileUrl, isLoading: urlLoading, error: urlError } = useFileDownloadUrl(
+    workspaceId,
+    fileId,
+    { enabled: !!detail },
+  );
+  const isLoading = detailLoading || (!!detail && urlLoading);
+  const error = detailError ?? urlError;
   const { detailPaneOpen, detailPaneWidth, toggleDetailPane, setDetailPaneWidth } = useUIStore();
   const [navigateTo, setNavigateTo] = useState<NavigateTarget | null>(null);
   const [reprocessOpen, setReprocessOpen] = useState(false);
@@ -155,7 +159,7 @@ export function FileDetailView({ workspaceId, fileId }: FileDetailViewProps) {
     );
   }
 
-  if (error || !detail) {
+  if (error || !detail || !fileUrl) {
     const errorMessage = error instanceof Error ? error.message : "Failed to load file";
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4">
@@ -175,9 +179,8 @@ export function FileDetailView({ workspaceId, fileId }: FileDetailViewProps) {
     );
   }
 
-  const { file, storage_key } = detail;
+  const { file } = detail;
   const viewerType = getViewerType(file.mime_type, file.name);
-  const fileUrl = `${API_ROOT}/storage/local/${storage_key}`;
   const downloadUrl = fileUrl;
 
   return (

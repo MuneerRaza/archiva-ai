@@ -68,15 +68,16 @@ class AgentRepository(BaseRepository):
         return rows, total
 
     async def update_session_title(
-        self, session_id: uuid.UUID, title: str,
+        self, session_id: uuid.UUID, workspace_id: uuid.UUID, title: str,
     ) -> asyncpg.Record | None:
         return await self._conn.fetchrow(
             """
-            UPDATE agent_sessions SET title = $2
-            WHERE id = $1
+            UPDATE agent_sessions SET title = $3
+            WHERE id = $1 AND workspace_id = $2
             RETURNING *
             """,
             session_id,
+            workspace_id,
             title,
         )
 

@@ -3,6 +3,12 @@ import { createClient } from "@/lib/supabase/client";
 const API_BASE = process.env.NEXT_PUBLIC_API_URL?.trim() ?? "";
 const API_ROOT = API_BASE ? `${API_BASE}/api` : "/api";
 
+/** Make a backend-relative URL (e.g. a signed `/api/storage/...` link)
+ *  absolute against the API host. Absolute URLs (R2) pass through. */
+export function resolveFileUrl(url: string): string {
+  return url.startsWith("/api/") && API_BASE ? `${API_BASE}${url}` : url;
+}
+
 interface ApiError {
   code: string;
   message: string;

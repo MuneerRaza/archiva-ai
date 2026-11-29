@@ -173,7 +173,7 @@ async def update_session(
     title: str = Query(min_length=1, max_length=200),
 ) -> DataResponse[AgentSessionResponse]:
     service = SessionService(conn)
-    result = await service.update_title(session_id, title)
+    result = await service.update_title(session_id, workspace_id, title)
     if not result:
         raise NotFoundError("Session", str(session_id))
     return DataResponse(data=result)

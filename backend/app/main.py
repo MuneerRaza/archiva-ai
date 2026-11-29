@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import agent, ai_models, auth, browse, files, folders, health, processing, search, storage, tags, workspaces
-from app.config import settings
+from app.config import StorageBackendType, settings
 from app.database import close_pool, create_pool
 from app.exceptions import ArchivaError
 from app.logging import get_logger, setup_logging
@@ -150,5 +150,5 @@ app.include_router(processing.router, prefix="/api")
 app.include_router(search.router, prefix="/api")
 app.include_router(agent.router, prefix="/api")
 app.include_router(ai_models.router, prefix="/api")
-if not settings.app.is_production:
+if settings.app.storage_backend == StorageBackendType.LOCAL:
     app.include_router(storage.router, prefix="/api")

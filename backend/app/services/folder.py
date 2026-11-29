@@ -169,25 +169,27 @@ class FolderService:
         if folder is None:
             raise NotFoundError("Folder", str(folder_id))
 
-        # Get all descendant folder IDs (including this one)
-        all_folder_ids = await self._repo.get_all_descendant_folder_ids(folder_id, workspace_id)
+        # Delete rows first, in one transaction, then clean up storage after
+        # commit. A storage failure then leaves an orphaned object, never a
+        # row that points at a missing file.
+        async with self._repo.conn.transaction():
+            all_folder_ids = await self._repo.get_all_descendant_folder_ids(
+                folder_id, workspace_id,
+            )
+            # DB cascade handles file_contents, file_tables, etc.
+            storage_keys = await self._repo.delete_files_in_folders(
+                all_folder_ids, workspace_id,
+            )
+            # DB cascade handles subfolders
+            await self._repo.delete(folder_id, workspace_id)
+        file_count = len(storage_keys)
 
-        # Get files to delete from storage
-        file_rows = await self._repo.get_files_in_folders(all_folder_ids)
-
-        # Delete storage files
-        if self._storage and file_rows:
-            for row in file_rows:
+        if self._storage:
+            for key in storage_keys:
                 try:
-                    await self._storage.delete(row["storage_key"])
+                    await self._storage.delete(key)
                 except Exception:
-                    logger.warning("storage_delete_failed", storage_key=row["storage_key"])
-
-        # Delete all files in these folders (DB cascade handles file_contents, file_tables, etc.)
-        file_count = await self._repo.delete_files_in_folders(all_folder_ids)
-
-        # Delete the folder (DB cascade handles subfolders)
-        await self._repo.delete(folder_id, workspace_id)
+                    logger.warning("storage_delete_failed", storage_key=key)
 
         logger.info(
             "folder_deleted",

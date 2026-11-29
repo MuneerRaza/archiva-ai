@@ -5,9 +5,7 @@ from typing import Annotated
 import asyncpg
 import httpx
 from fastapi import Depends, Path, Request
-from jose.exceptions import JWTError
-
-from app.auth import jwks_client
+from app.auth import JWTError, jwks_client
 from app.cache import TTLCache
 from app.database import get_pool
 from app.exceptions import AuthError, PermissionDeniedError

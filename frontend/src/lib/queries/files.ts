@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { api } from "@/lib/api";
+import { api, resolveFileUrl } from "@/lib/api";
 import type {
   DataResponse,
   FileItem,
@@ -132,14 +132,23 @@ export function useMoveFiles(workspaceId: string) {
   });
 }
 
-export function useFileDownloadUrl(workspaceId: string, fileId: string) {
+/** Short-lived signed link to the file's bytes (R2 presigned URL, or a
+ *  signed local-storage URL in dev). Links last an hour, so refetch well
+ *  before that. */
+export function useFileDownloadUrl(
+  workspaceId: string,
+  fileId: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: ["file-download", workspaceId, fileId],
     queryFn: () =>
       api.get<DataResponse<FileDownloadResponse>>(
         `/workspaces/${workspaceId}/files/${fileId}/download`,
       ),
-    enabled: false,
-    select: (res) => res.data,
+    enabled,
+    staleTime: 30 * 60 * 1000,
+    refetchInterval: 45 * 60 * 1000,
+    select: (res) => resolveFileUrl(res.data.url),
   });
 }

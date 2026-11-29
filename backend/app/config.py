@@ -24,12 +24,20 @@ class StorageBackendType(StrEnum):
 
 
 class AppConfig(BaseModel):
-    env: Environment = Environment.DEVELOPMENT
-    debug: bool = True
+    # Secure defaults: a deploy that forgets APP__ENV / APP__DEBUG gets
+    # production behavior (no /docs). Local dev sets both in .env.
+    env: Environment = Environment.PRODUCTION
+    debug: bool = False
     log_level: LogLevel = LogLevel.DEBUG
     log_file: str | None = None
     storage_backend: StorageBackendType = StorageBackendType.LOCAL
     local_storage_path: str = "storage"
+    # HMAC key for local-storage download links. Falls back to one derived
+    # from SUPABASE__SECRET_KEY.
+    signing_secret: str = ""
+    # Let users point models at private/internal addresses (e.g. local
+    # Ollama). Unset means: allowed in development, blocked in production.
+    allow_private_model_urls: bool | None = None
 
     @property
     def is_production(self) -> bool:

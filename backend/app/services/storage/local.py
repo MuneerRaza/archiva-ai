@@ -1,4 +1,5 @@
 import asyncio
+from urllib.parse import quote
 from pathlib import Path
 
 import aiofiles
@@ -7,6 +8,7 @@ from app.config import settings
 from app.exceptions import StorageError
 from app.logging import get_logger
 from app.services.storage.backend import StorageBackend
+from app.services.storage.signing import make_query
 
 logger = get_logger(__name__)
 
@@ -21,7 +23,16 @@ class LocalStorageBackend(StorageBackend):
         logger.info("local_storage_initialized", path=str(STORAGE_DIR))
 
     def _full_path(self, key: str) -> Path:
-        return STORAGE_DIR / key
+        return self.resolve_key(key)
+
+    @staticmethod
+    def resolve_key(key: str) -> Path:
+        """Resolve a storage key to a path, refusing anything outside STORAGE_DIR."""
+        root = STORAGE_DIR.resolve()
+        path = (root / key).resolve()
+        if not path.is_relative_to(root) or path == root:
+            raise StorageError(f"Invalid storage key: {key}")
+        return path
 
     async def upload(self, key: str, data: bytes, content_type: str) -> None:
         try:
@@ -37,8 +48,9 @@ class LocalStorageBackend(StorageBackend):
         path = self._full_path(key)
         if not await asyncio.to_thread(path.exists):
             raise StorageError(f"File not found: {key}")
-        # Return a relative API path — the download route serves the file
-        return f"/api/storage/local/{key}"
+        # Relative API path with an expiring signature; the storage route
+        # checks it before serving the file.
+        return f"/api/storage/local/{quote(key)}?{make_query(key, expires_in)}"
 
     async def delete(self, key: str) -> None:
         try:

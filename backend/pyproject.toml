@@ -14,7 +14,6 @@ dependencies = [
     "python-multipart>=0.0.18",
     "boto3>=1.36.0",
     "pyjwt[crypto]>=2.10.0",
-    "python-jose[cryptography]>=3.5.0",
     "aiofiles>=25.1.0",
     "pymupdf>=1.27.1",
     "python-docx>=1.2.0",
@@ -70,3 +69,4 @@ disallow_untyped_defs = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["db: needs the database at DATABASE__URL (rolled back after each test)"]

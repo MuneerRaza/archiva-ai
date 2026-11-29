@@ -151,6 +151,7 @@ class FolderRepository(BaseRepository):
                 SELECT id FROM folders WHERE id = $1 AND workspace_id = $2
                 UNION ALL
                 SELECT f.id FROM folders f JOIN tree t ON f.parent_id = t.id
+                WHERE f.workspace_id = $2
             )
             SELECT id FROM tree
             """,
@@ -159,22 +160,20 @@ class FolderRepository(BaseRepository):
         )
         return [r["id"] for r in rows]
 
-    async def get_files_in_folders(
-        self, folder_ids: list[uuid.UUID],
-    ) -> list[asyncpg.Record]:
-        """Get all files in the given folder IDs (id, storage_key)."""
-        return await self._conn.fetch(
-            "SELECT id, storage_key FROM files WHERE folder_id = ANY($1::uuid[])",
+    async def delete_files_in_folders(
+        self, folder_ids: list[uuid.UUID], workspace_id: uuid.UUID,
+    ) -> list[str]:
+        """Delete all files in the given folders. Returns their storage keys."""
+        rows = await self._conn.fetch(
+            """
+            DELETE FROM files
+            WHERE folder_id = ANY($1::uuid[]) AND workspace_id = $2
+            RETURNING storage_key
+            """,
             folder_ids,
+            workspace_id,
         )
-
-    async def delete_files_in_folders(self, folder_ids: list[uuid.UUID]) -> int:
-        """Delete all files in the given folders. Returns count deleted."""
-        result = await self._conn.execute(
-            "DELETE FROM files WHERE folder_id = ANY($1::uuid[])",
-            folder_ids,
-        )
-        return int(result.split()[-1])
+        return [r["storage_key"] for r in rows]
 
     async def delete(self, folder_id: uuid.UUID, workspace_id: uuid.UUID) -> bool:
         result = await self._conn.execute(

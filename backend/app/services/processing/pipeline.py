@@ -259,7 +259,7 @@ class ProcessingPipeline:
 
         try:
             ai_repo = AIModelRepository(self._conn)
-            row = await ai_repo.get_by_id(uuid.UUID(ingestion.transcription_model_id))
+            row = await ai_repo.get_for_file(uuid.UUID(ingestion.transcription_model_id), file_id)
             if not row:
                 logger.warning(
                     "transcription_model_not_found",
@@ -310,7 +310,7 @@ class ProcessingPipeline:
 
         try:
             ai_repo = AIModelRepository(self._conn)
-            row = await ai_repo.get_by_id(uuid.UUID(ingestion.summary_model_id))
+            row = await ai_repo.get_for_file(uuid.UUID(ingestion.summary_model_id), file_id)
             if not row:
                 logger.warning("summary_model_not_found", file_id=str(file_id), model_id=ingestion.summary_model_id)
                 return None
@@ -328,7 +328,7 @@ class ProcessingPipeline:
 
         try:
             ai_repo = AIModelRepository(self._conn)
-            row = await ai_repo.get_by_id(uuid.UUID(ingestion.overview_model_id))
+            row = await ai_repo.get_for_file(uuid.UUID(ingestion.overview_model_id), file_id)
             if not row:
                 logger.warning("overview_model_not_found", file_id=str(file_id), model_id=ingestion.overview_model_id)
                 return None

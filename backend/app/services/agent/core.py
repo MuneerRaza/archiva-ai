@@ -264,7 +264,9 @@ async def run_agent(
             return
 
         ai_model_repo = AIModelRepository(conn)
-        model_row = await ai_model_repo.get_by_id(uuid.UUID(agent_settings.model_id))
+        model_row = await ai_model_repo.get_for_workspace(
+            uuid.UUID(agent_settings.model_id), workspace_id,
+        )
         if not model_row:
             yield SSEEvent(SSEEventType.ERROR, ErrorEvent(
                 message="Configured agent model not found. Check Settings > AI Models.",
@@ -306,7 +308,7 @@ async def run_agent(
     title: str | None = None
     if is_new_session:
         title = _generate_title(user_message)
-        await repo.update_session_title(session_id, title)
+        await repo.update_session_title(session_id, workspace_id, title)
 
     # Tell the frontend the session ID immediately — before any LLM work.
     yield SSEEvent(SSEEventType.SESSION_CREATED, SessionCreatedEvent(

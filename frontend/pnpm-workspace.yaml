@@ -1,3 +1,6 @@
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
+overrides:
+  # @tailwindcss/typography pins an old version with a CPU-exhaustion advisory (GHSA-rj75-hqrm-r3gf)
+  "postcss-selector-parser@<6.1.5": "^6.1.5"

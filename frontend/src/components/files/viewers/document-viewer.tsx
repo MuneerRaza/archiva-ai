@@ -1,10 +1,31 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import DOMPurify from "dompurify";
 import { Download, FileText, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+
+// mammoth does not sanitise its output, so a crafted .docx can carry
+// `javascript:` links or event handlers. Clean it before it hits the DOM,
+// and open any remaining links in a new tab without page access.
+let purifyHooked = false;
+function sanitizeDocHtml(html: string): string {
+  if (!purifyHooked) {
+    DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+      if (node.tagName === "A" && node.hasAttribute("href")) {
+        node.setAttribute("target", "_blank");
+        node.setAttribute("rel", "noopener noreferrer nofollow");
+      }
+    });
+    purifyHooked = true;
+  }
+  return DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ["style", "form", "input", "button", "iframe", "object", "embed"],
+  });
+}
 
 interface DocumentViewerProps {
   url: string;
@@ -37,7 +58,7 @@ export function DocumentViewer({ url, downloadUrl, fileName, scrollToAnchor, onN
         const result = await mammoth.convertToHtml({ arrayBuffer });
 
         if (!cancelled) {
-          setHtml(result.value);
+          setHtml(sanitizeDocHtml(result.value));
           setLoading(false);
         }
       } catch (err) {

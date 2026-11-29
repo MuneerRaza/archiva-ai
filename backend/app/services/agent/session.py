@@ -58,9 +58,10 @@ class SessionService:
     async def update_title(
         self,
         session_id: uuid.UUID,
+        workspace_id: uuid.UUID,
         title: str,
     ) -> AgentSessionResponse | None:
-        row = await self._repo.update_session_title(session_id, title)
+        row = await self._repo.update_session_title(session_id, workspace_id, title)
         return AgentSessionResponse.from_row(row) if row else None
 
     async def truncate_messages(

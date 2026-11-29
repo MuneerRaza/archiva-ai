@@ -14,6 +14,7 @@ from app.repositories.file import FileRepository, FileSortField, SortDirection
 from app.repositories.tag import TagRepository
 from app.services.processing.events import FileUploaded, event_bus
 from app.services.storage.backend import StorageBackend
+from app.utils.filenames import sanitize_filename
 
 logger = get_logger(__name__)
 
@@ -33,6 +34,15 @@ class FileService:
         self._storage = storage
         self._tag_repo = tag_repo
         self._auto_ingest = auto_ingest
+
+    async def _ensure_folder(
+        self, workspace_id: uuid.UUID, folder_id: uuid.UUID | None,
+    ) -> None:
+        """Reject folder ids that don't exist in this workspace."""
+        if folder_id is not None and not await self._repo.folder_in_workspace(
+            folder_id, workspace_id,
+        ):
+            raise NotFoundError("Folder", str(folder_id))
 
     async def list_files(
         self,
@@ -64,6 +74,8 @@ class FileService:
                 f"File too large ({size} bytes). Maximum is {MAX_FILE_SIZE} bytes."
             )
 
+        await self._ensure_folder(workspace_id, folder_id)
+        filename = sanitize_filename(filename)
         file_uuid = uuid.uuid4()
         storage_key = f"workspaces/{workspace_id}/files/{file_uuid}/{filename}"
 
@@ -117,7 +129,7 @@ class FileService:
 
         tags: list[TagResponse] = []
         if self._tag_repo:
-            tag_rows = await self._tag_repo.get_file_tags(file_id)
+            tag_rows = await self._tag_repo.get_file_tags(file_id, workspace_id)
             tags = [TagResponse.from_row(r) for r in tag_rows]
 
         return FileDetailResponse(
@@ -143,6 +155,8 @@ class FileService:
         file_id: uuid.UUID,
         data: FileUpdate,
     ) -> FileResponse:
+        if not data.move_to_root:
+            await self._ensure_folder(workspace_id, data.folder_id)
         row = await self._repo.update(
             file_id=file_id,
             workspace_id=workspace_id,
@@ -199,6 +213,7 @@ class FileService:
         file_ids: list[uuid.UUID],
         target_folder_id: uuid.UUID | None,
     ) -> int:
+        await self._ensure_folder(workspace_id, target_folder_id)
         count = await self._repo.move_files(file_ids, workspace_id, target_folder_id)
         logger.info(
             "files_moved",

@@ -30,6 +30,42 @@ class AIModelRepository(BaseRepository):
             model_id,
         )
 
+    async def get_for_workspace(
+        self, model_id: uuid.UUID, workspace_id: uuid.UUID,
+    ) -> asyncpg.Record | None:
+        """Fetch a model only if it belongs to the workspace's organization."""
+        return await self._conn.fetchrow(
+            """
+            SELECT id, org_id, label, model_type, provider, model,
+                   base_url, api_key, capabilities, context_length, created_at, updated_at
+            FROM ai_models
+            WHERE id = $1
+              AND org_id = (SELECT org_id FROM workspaces WHERE id = $2)
+            """,
+            model_id,
+            workspace_id,
+        )
+
+    async def get_for_file(
+        self, model_id: uuid.UUID, file_id: uuid.UUID,
+    ) -> asyncpg.Record | None:
+        """Fetch a model only if it belongs to the organization that owns the file."""
+        return await self._conn.fetchrow(
+            """
+            SELECT id, org_id, label, model_type, provider, model,
+                   base_url, api_key, capabilities, context_length, created_at, updated_at
+            FROM ai_models
+            WHERE id = $1
+              AND org_id = (
+                  SELECT w.org_id FROM files f
+                  JOIN workspaces w ON w.id = f.workspace_id
+                  WHERE f.id = $2
+              )
+            """,
+            model_id,
+            file_id,
+        )
+
     async def create(
         self,
         org_id: uuid.UUID,

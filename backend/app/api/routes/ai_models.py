@@ -21,6 +21,7 @@ from app.repositories.workspace import WorkspaceRepository
 from app.services.agent.capabilities import detect_all_capabilities
 from app.services.agent.session_cache import invalidate_all_sessions
 from app.services.llm.factory import get_llm_provider
+from app.services.llm.url_guard import check_model_base_url
 
 logger = get_logger(__name__)
 
@@ -62,6 +63,7 @@ async def create_ai_model(
     user: CurrentUser,
 ) -> DataResponse[AIModelResponse]:
     org_id = await _get_org_id(conn, user)
+    await check_model_base_url(body.base_url)
     repo = AIModelRepository(conn)
     row = await repo.create(
         org_id=org_id,
@@ -85,6 +87,7 @@ async def update_ai_model(
     user: CurrentUser,
 ) -> DataResponse[AIModelResponse]:
     org_id = await _get_org_id(conn, user)
+    await check_model_base_url(body.base_url)
     repo = AIModelRepository(conn)
 
     row = await repo.update(
@@ -157,8 +160,11 @@ async def _test_transcription_model(
 @router.post("/test", response_model=DataResponse[AIModelTestResult])
 async def test_ai_model(
     body: AIModelTestRequest,
+    conn: DbConn,
     user: CurrentUser,
 ) -> DataResponse[AIModelTestResult]:
+    await _get_org_id(conn, user)  # only org members may make the server call out
+    await check_model_base_url(body.base_url)
     if body.model_type == ModelType.TRANSCRIPTION:
         success, message = await _test_transcription_model(
             body.provider, body.model, body.base_url or "", body.api_key or "",
@@ -206,6 +212,7 @@ async def refresh_capabilities(
     existing = await repo.get_by_id(model_id)
     if not existing or existing["org_id"] != org_id:
         raise NotFoundError("AI model", str(model_id))
+    await check_model_base_url(existing["base_url"])
 
     try:
         caps = await detect_all_capabilities(

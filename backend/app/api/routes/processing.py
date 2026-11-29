@@ -36,7 +36,7 @@ async def get_processing_status(
     conn: DbConn,
 ) -> DataResponse[ProcessingJobResponse]:
     repo = ProcessingRepository(conn)
-    job = await repo.get_job_by_file(file_id)
+    job = await repo.get_job_by_file(file_id, workspace_id)
     if job is None:
         raise NotFoundError("ProcessingJob", str(file_id))
     return DataResponse(data=ProcessingJobResponse.from_row(job))

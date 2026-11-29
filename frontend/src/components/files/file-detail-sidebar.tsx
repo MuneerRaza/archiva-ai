@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FileStatusBadge } from "@/components/files/file-status-badge";
 import { TagManager } from "@/components/files/tag-manager";
+import { BlockedImage } from "@/components/chat/message-bubble";
 import { useClearArtifacts } from "@/lib/queries/file-detail";
 import type { FileDetail } from "@/types/models";
 import type { NavigateTarget } from "@/components/files/file-detail-view";
@@ -213,7 +214,7 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
               </Button>
             </div>
             <div className="p-4 pt-2 prose prose-invert prose-sm max-w-none prose-p:text-[13px] prose-p:leading-relaxed prose-p:text-foreground/70 prose-headings:text-foreground/90 prose-strong:text-foreground/80 prose-li:text-[13px] prose-li:text-foreground/70">
-              <Markdown remarkPlugins={[remarkGfm]}>{stripThinkingTags(content!.summary!)}</Markdown>
+              <Markdown remarkPlugins={[remarkGfm]} components={{ img: BlockedImage }}>{stripThinkingTags(content!.summary!)}</Markdown>
             </div>
           </TabsContent>
         )}
