@@ -158,7 +158,7 @@ export function ToolCallCard({ toolCall }: ToolCallCardProps) {
           </span>
         )}
         {isRunning && (
-          <span className="ml-auto text-[10px] text-primary/70">working...</span>
+          <span className="ml-auto text-[10px] text-primary/70">working…</span>
         )}
       </div>
     </div>

@@ -51,3 +51,6 @@ backend/storage/
 # AI/session files
 .mcp.json
 GEMINI.md
+
+# Playwright MCP screenshots and logs
+.playwright-mcp/
