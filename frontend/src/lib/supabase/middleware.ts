@@ -31,11 +31,18 @@ export async function updateSession(request: NextRequest) {
 
   const { pathname, searchParams } = request.nextUrl;
 
-  // Redirect auth code to callback handler (email confirmation, magic links)
+  // Redirect auth code to callback handler (email confirmation, magic links,
+  // password recovery). The callback exchanges the code for a session, then
+  // sends the user on to `next`. Recovery links land on /reset-password, so
+  // keep them there; otherwise the user ends up in /app and never sets a
+  // new password.
   const code = searchParams.get("code");
   if (code && !pathname.startsWith("/auth/callback")) {
     const url = request.nextUrl.clone();
     url.pathname = "/auth/callback";
+    if (pathname === "/reset-password") {
+      url.searchParams.set("next", "/reset-password");
+    }
     return NextResponse.redirect(url);
   }
 

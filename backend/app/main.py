@@ -7,7 +7,20 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import agent, ai_models, auth, browse, files, folders, health, processing, search, storage, tags, workspaces
+from app.api.routes import (
+    agent,
+    ai_models,
+    auth,
+    browse,
+    files,
+    folders,
+    health,
+    processing,
+    search,
+    storage,
+    tags,
+    workspaces,
+)
 from app.config import StorageBackendType, settings
 from app.database import close_pool, create_pool
 from app.exceptions import ArchivaError
@@ -65,6 +78,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     from app.services.processing.worker import worker
     await worker.start()
+    await worker.recover_interrupted()
 
     yield
 

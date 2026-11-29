@@ -35,3 +35,28 @@ async def test_delete_traversal_rejected(storage: local.LocalStorageBackend, tmp
     with pytest.raises(StorageError):
         await storage.delete("../victim.txt")
     assert victim.exists()
+
+
+async def test_local_copy_yields_stored_file(storage: local.LocalStorageBackend) -> None:
+    await storage.upload("workspaces/w/files/f/a.txt", b"data", "text/plain")
+    async with storage.local_copy("workspaces/w/files/f/a.txt") as path:
+        assert path.read_bytes() == b"data"
+    with pytest.raises(StorageError):
+        async with storage.local_copy("workspaces/w/files/f/missing.txt"):
+            pass
+
+
+async def test_r2_local_copy_downloads_to_temp_and_cleans_up() -> None:
+    from app.services.storage.r2 import R2StorageBackend
+
+    class FakeS3:
+        def download_file(self, bucket: str, key: str, filename: str) -> None:
+            Path(filename).write_bytes(f"{bucket}:{key}".encode())
+
+    r2 = R2StorageBackend.__new__(R2StorageBackend)
+    r2._client = FakeS3()
+    r2._bucket = "b"
+    async with r2.local_copy("workspaces/w/files/f/Report.PDF") as path:
+        assert path.suffix == ".PDF"
+        assert path.read_bytes() == b"b:workspaces/w/files/f/Report.PDF"
+    assert not path.exists()

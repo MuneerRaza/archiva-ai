@@ -55,10 +55,21 @@ def _extract_markdown_structure(text: str) -> dict | None:
     }
 
 
+# Cap on stored text. A 100 MB log would otherwise be held in memory several
+# times over and stored whole; the agent reads text in pages anyway.
+MAX_TEXT_CHARS = 5_000_000
+
+
 class TextExtractor(Extractor):
     async def extract(self, file_path: Path, mime_type: str) -> ExtractionResult:
-        async with aiofiles.open(file_path, "r", errors="replace") as f:
-            raw_text = await f.read()
+        # Explicit UTF-8: the container's locale may not be.
+        async with aiofiles.open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            raw_text = await f.read(MAX_TEXT_CHARS + 1)
+        if len(raw_text) > MAX_TEXT_CHARS:
+            raw_text = (
+                raw_text[:MAX_TEXT_CHARS]
+                + f"\n\n[Truncated: only the first {MAX_TEXT_CHARS:,} characters were indexed.]"
+            )
 
         words = raw_text.split()
         word_count = len(words)

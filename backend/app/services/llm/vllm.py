@@ -40,8 +40,10 @@ class VLLMProvider(LLMProvider):
 
     async def test_connection(self) -> tuple[bool, str]:
         try:
-            client = get_client(self._base_url, timeout=10.0)
-            response = await client.get(f"{self._base_url}/v1/models")
+            # Short-lived client: a test must not set the timeout of the
+            # shared client that real summary calls use later.
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(f"{self._base_url}/v1/models")
             response.raise_for_status()
             data = response.json()
             available = [m["id"] for m in data.get("data", [])]

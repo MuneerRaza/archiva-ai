@@ -416,27 +416,30 @@ export function ActivityView({ workspaceId }: ActivityViewProps) {
   );
 }
 
-/* ---------- Step status parsing — handles "failed: reason" format ---------- */
+/* ---------- Step status parsing — "failed: reason" / "skipped: reason" ---------- */
 
 function parseStepStatus(raw: string): { status: string; reason: string | null } {
-  if (raw.startsWith("failed:")) {
-    return { status: "failed", reason: raw.slice(7).trim() };
+  for (const status of ["failed", "skipped"]) {
+    if (raw.startsWith(`${status}:`)) {
+      return { status, reason: raw.slice(status.length + 1).trim() };
+    }
   }
   return { status: raw, reason: null };
 }
 
+/** Plain "skipped" steps are noise; a skip with a reason is worth showing. */
+const isVisibleStep = ([, raw]: [string, string]) => raw !== "skipped";
+
 /* ---------- Steps row — compact text with dots and failure reasons ---------- */
 
 function StepsRow({ job }: { job: ProcessingJob }) {
-  const visibleSteps = Object.entries(job.steps ?? {}).filter(
-    ([, raw]) => raw !== "skipped",
-  );
+  const visibleSteps = Object.entries(job.steps ?? {}).filter(isVisibleStep);
 
   if (visibleSteps.length === 0) return null;
 
-  const failedSteps = visibleSteps
+  const notedSteps = visibleSteps
     .map(([step, raw]) => ({ step, ...parseStepStatus(raw) }))
-    .filter((s) => s.status === "failed" && s.reason);
+    .filter((s) => s.reason);
 
   return (
     <div className="space-y-1 px-3 pb-2">
@@ -460,8 +463,14 @@ function StepsRow({ job }: { job: ProcessingJob }) {
           );
         })}
       </div>
-      {failedSteps.map(({ step, reason }) => (
-        <div key={step} className="flex items-start gap-1.5 text-[10px] text-destructive/60">
+      {notedSteps.map(({ step, status, reason }) => (
+        <div
+          key={step}
+          className={cn(
+            "flex items-start gap-1.5 text-[10px]",
+            status === "failed" ? "text-destructive/60" : "text-muted-foreground/60",
+          )}
+        >
           <AlertCircle className="mt-0.5 h-2.5 w-2.5 shrink-0" />
           <span className="line-clamp-2">
             <span className="font-medium">{step.charAt(0).toUpperCase() + step.slice(1)}:</span>{" "}
@@ -490,9 +499,9 @@ function StepDot({ status }: { status: string }) {
 /* ---------- History row — minimal for previous runs ---------- */
 
 function HistoryRow({ job }: { job: ProcessingJob }) {
-  const failedSteps = Object.entries(job.steps ?? {})
+  const notedSteps = Object.entries(job.steps ?? {})
     .map(([step, raw]) => ({ step, ...parseStepStatus(raw) }))
-    .filter((s) => s.status === "failed" && s.reason);
+    .filter((s) => s.reason);
 
   return (
     <div className="space-y-0.5 px-3 py-1.5">
@@ -509,8 +518,14 @@ function HistoryRow({ job }: { job: ProcessingJob }) {
           <span className="line-clamp-1">{job.error_message}</span>
         </div>
       )}
-      {failedSteps.map(({ step, reason }) => (
-        <div key={step} className="flex items-start gap-1.5 pl-5 text-[10px] text-destructive/60">
+      {notedSteps.map(({ step, status, reason }) => (
+        <div
+          key={step}
+          className={cn(
+            "flex items-start gap-1.5 pl-5 text-[10px]",
+            status === "failed" ? "text-destructive/60" : "text-muted-foreground/60",
+          )}
+        >
           <span className="line-clamp-1">
             <span className="font-medium">{step.charAt(0).toUpperCase() + step.slice(1)}:</span>{" "}
             {reason}
@@ -522,9 +537,7 @@ function HistoryRow({ job }: { job: ProcessingJob }) {
 }
 
 function StepsInline({ job }: { job: ProcessingJob }) {
-  const visibleSteps = Object.entries(job.steps ?? {}).filter(
-    ([, raw]) => raw !== "skipped",
-  );
+  const visibleSteps = Object.entries(job.steps ?? {}).filter(isVisibleStep);
 
   if (visibleSteps.length === 0) return null;
 

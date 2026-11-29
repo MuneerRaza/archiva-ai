@@ -1,6 +1,8 @@
 import asyncio
-from urllib.parse import quote
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 import aiofiles
 
@@ -51,6 +53,13 @@ class LocalStorageBackend(StorageBackend):
         # Relative API path with an expiring signature; the storage route
         # checks it before serving the file.
         return f"/api/storage/local/{quote(key)}?{make_query(key, expires_in)}"
+
+    @asynccontextmanager
+    async def local_copy(self, key: str) -> AsyncIterator[Path]:
+        path = self._full_path(key)
+        if not await asyncio.to_thread(path.is_file):
+            raise StorageError(f"File not found: {key}")
+        yield path
 
     async def delete(self, key: str) -> None:
         try:

@@ -107,3 +107,38 @@ async def test_folder_delete_only_touches_own_files(
     assert await db.fetchval("SELECT EXISTS(SELECT 1 FROM files WHERE id = $1)", a.file_id)
     assert not await db.fetchval("SELECT EXISTS(SELECT 1 FROM files WHERE id = $1)", b.file_id)
     assert storage.deleted == [f"workspaces/{b.workspace_id}/files/x/a.txt"]
+
+
+async def test_folder_rename_leaves_similar_siblings(
+    db: asyncpg.Connection, tenants: tuple[Tenant, Tenant]
+) -> None:
+    from app.models.folder import FolderCreate, FolderUpdate
+
+    a, _ = tenants
+    service = FolderService(FolderRepository(db))
+    reports = await service.create_folder(a.workspace_id, FolderCreate(name="Reports"))
+    await service.create_folder(a.workspace_id, FolderCreate(name="Q1", parent_id=reports.id))
+    sibling = await service.create_folder(a.workspace_id, FolderCreate(name="Reports 2024"))
+    await service.create_folder(a.workspace_id, FolderCreate(name="Q1", parent_id=sibling.id))
+    pct = await service.create_folder(a.workspace_id, FolderCreate(name="R%"))
+    await service.create_folder(a.workspace_id, FolderCreate(name="x", parent_id=pct.id))
+
+    await service.rename_folder(a.workspace_id, reports.id, FolderUpdate(name="Old"))
+    await service.rename_folder(a.workspace_id, pct.id, FolderUpdate(name="P"))
+
+    paths = sorted(
+        r["path"] for r in await db.fetch(
+            "SELECT path FROM folders WHERE workspace_id = $1", a.workspace_id
+        )
+    )
+    assert paths == ["/Docs", "/Old", "/Old/Q1", "/P", "/P/x", "/Reports 2024", "/Reports 2024/Q1"]
+
+
+@pytest.mark.parametrize("bad", ["a/b", "a\\\\b", "..", "  ", "x\x00y"])
+def test_folder_name_rejects_path_chars(bad: str) -> None:
+    from pydantic import ValidationError as PydanticValidationError
+
+    from app.models.folder import FolderCreate
+
+    with pytest.raises(PydanticValidationError):
+        FolderCreate(name=bad)

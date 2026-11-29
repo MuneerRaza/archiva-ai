@@ -125,13 +125,17 @@ class FolderRepository(BaseRepository):
         old_prefix: str,
         new_prefix: str,
     ) -> int:
-        """Batch-update materialized paths for all descendants when a folder is renamed."""
+        """Batch-update materialized paths for all descendants when a folder is renamed.
+
+        Matches `old_prefix + "/"` literally, so renaming `/Reports` leaves
+        the sibling `/Reports 2024` alone, and `%` or `_` in names aren't
+        treated as wildcards.
+        """
         result = await self._conn.execute(
             """
             UPDATE folders
-            SET path = $3 || substring(path FROM $4)
-            WHERE workspace_id = $1 AND path LIKE $2 || '%'
-              AND path != $3
+            SET path = $3 || substring(path FROM $4::int)
+            WHERE workspace_id = $1 AND starts_with(path, $2 || '/')
             """,
             workspace_id,
             old_prefix,

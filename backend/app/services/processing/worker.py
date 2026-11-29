@@ -5,6 +5,7 @@ import uuid
 
 from app.database import get_pool
 from app.logging import get_logger
+from app.models.file import FileStatus
 from app.services.processing.events import (
     FileUploaded,
     ProcessingEvent,
@@ -59,7 +60,10 @@ class ProcessingWorker:
         task.add_done_callback(lambda t: self._task_done(file_id, t))
 
     def _task_done(self, file_id: uuid.UUID, task: asyncio.Task[None]) -> None:
-        self._tasks.pop(file_id, None)
+        # A reprocess replaces the entry before the old task finishes
+        # cancelling, so only remove the entry if it is still this task.
+        if self._tasks.get(file_id) is task:
+            del self._tasks[file_id]
         if task.cancelled():
             return
         exc = task.exception()
@@ -71,9 +75,54 @@ class ProcessingWorker:
                 exc_info=exc,
             )
 
+    async def recover_interrupted(self) -> int:
+        """Requeue files left mid-processing by a restart or crash.
+
+        Files are marked `processing` as soon as they're queued (see
+        `_process`), so anything still `processing` at startup was
+        interrupted. Its unfinished jobs are marked failed, and the file is
+        queued again.
+        """
+        pool = get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    """
+                    UPDATE processing_jobs
+                    SET status = 'failed', completed_at = NOW(),
+                        error_message = 'Interrupted by a server restart; requeued'
+                    WHERE status IN ('queued', 'running')
+                    """
+                )
+                rows = await conn.fetch(
+                    """
+                    SELECT id, workspace_id, storage_key, mime_type
+                    FROM files WHERE status = 'processing'
+                    """
+                )
+        for row in rows:
+            await self._queue_processing(FileUploaded(
+                file_id=row["id"],
+                workspace_id=row["workspace_id"],
+                storage_key=row["storage_key"],
+                mime_type=row["mime_type"],
+            ))
+        if rows:
+            logger.info("requeued_interrupted_files", count=len(rows))
+        return len(rows)
+
     async def _process(self, event: FileUploaded) -> None:
+        # Mark the file as processing while it waits for a slot, so a restart
+        # before the slot frees up still finds it (see recover_interrupted).
+        pool = get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE files SET status = $2, updated_at = NOW() WHERE id = $1",
+                event.file_id,
+                FileStatus.PROCESSING,
+            )
+
         async with self._semaphore:
-            pool = get_pool()
             async with pool.acquire() as conn:
                 # Fetch workspace settings
                 ws_row = await conn.fetchrow(

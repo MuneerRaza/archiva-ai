@@ -20,26 +20,30 @@ export default function ResetPasswordPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
-  // Supabase handles the token exchange automatically when the user
-  // clicks the email link — it sets the session via the URL hash fragment.
-  // We just need to wait for the auth state to be ready.
+  // The recovery link goes through /auth/callback, which exchanges the code
+  // for a session and sends the user back here. We just wait for that
+  // session to show up.
   useEffect(() => {
     const supabase = createClient();
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
-    supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY" && !cancelled) {
         setSessionReady(true);
       }
     });
 
     // Also check if already authenticated (user may have refreshed)
     supabase.auth.getSession().then(({ data }) => {
+      if (cancelled) return;
       if (data.session) {
         setSessionReady(true);
       } else {
-        // Give Supabase a moment to process the hash fragment
-        setTimeout(() => {
+        // Give Supabase a moment to process the URL
+        retry = setTimeout(() => {
           supabase.auth.getSession().then(({ data: retryData }) => {
+            if (cancelled) return;
             if (retryData.session) {
               setSessionReady(true);
             } else {
@@ -49,6 +53,12 @@ export default function ResetPasswordPage() {
         }, 1500);
       }
     });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+      if (retry) clearTimeout(retry);
+    };
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {

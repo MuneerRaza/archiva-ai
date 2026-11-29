@@ -6,10 +6,20 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from typing import Any
 
 import asyncpg
-from pydantic_ai import Agent, FunctionToolCallEvent, FunctionToolResultEvent, PartDeltaEvent, PartStartEvent, TextPartDelta, ThinkingPartDelta
+from pydantic_ai import (
+    Agent,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPartDelta,
+    ThinkingPartDelta,
+)
 from pydantic_ai.messages import (
+    ModelMessage,
     ModelRequest,
     ModelResponse,
     TextPart,
@@ -24,9 +34,9 @@ from app.models.agent import (
     DoneEvent,
     ErrorEvent,
     MessageRole,
-    SSEEventType,
     SessionCreatedEvent,
     SessionStatus,
+    SSEEventType,
     StatusEvent,
     TextDeltaEvent,
     ThinkingDeltaEvent,
@@ -106,21 +116,29 @@ def _parse_agent_settings(ws_settings: dict) -> AgentSettings:
 # Message history conversion: DB rows → Pydantic AI ModelMessage format
 # ---------------------------------------------------------------------------
 
-def _build_message_history(history_rows: list) -> list[dict]:
-    """Convert DB message rows to a list usable by Pydantic AI.
+_TOOL_ROLES = (MessageRole.TOOL_CALL, MessageRole.TOOL_RESULT)
 
-    Pydantic AI accepts message_history as list[ModelMessage].
-    We build ModelRequest/ModelResponse objects from the DB rows.
+
+def _build_message_history(history_rows: list) -> list[ModelMessage]:
+    """Convert DB message rows into Pydantic AI message history.
+
+    Tool calls and results are stored as separate rows. With parallel tool
+    calls the order is call A, call B, result A, result B, so each run of
+    tool rows is treated as one block: results pair with calls by
+    `tool_call_id`, falling back to the first unanswered call with the same
+    tool name for rows saved before ids were stored. Providers reject a
+    tool call with no result, so unanswered calls get a placeholder.
     """
-    from pydantic_ai.messages import (
-        SystemPromptPart,
-        ToolCallPart,
-        ToolReturnPart,
-    )
+    from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 
-    messages: list[ModelRequest | ModelResponse] = []
+    messages: list[ModelMessage] = []
 
-    i = 0
+    # History must start with a user turn (a trimmed window may not).
+    start = 0
+    while start < len(history_rows) and history_rows[start]["role"] != MessageRole.USER:
+        start += 1
+
+    i = start
     while i < len(history_rows):
         row = history_rows[i]
         role = row["role"]
@@ -128,54 +146,88 @@ def _build_message_history(history_rows: list) -> list[dict]:
         if role == MessageRole.USER:
             messages.append(ModelRequest(parts=[UserPromptPart(content=row["content"] or "")]))
             i += 1
+            continue
 
-        elif role == MessageRole.ASSISTANT:
+        if role == MessageRole.ASSISTANT:
             messages.append(ModelResponse(parts=[TextPart(content=row["content"] or "")]))
             i += 1
+            continue
 
-        elif role == MessageRole.TOOL_CALL:
-            # Collect consecutive tool_call + tool_result pairs
-            tool_call_parts: list[ToolCallPart] = []
-            tool_return_parts: list[ToolReturnPart] = []
+        if role not in _TOOL_ROLES:
+            i += 1
+            continue
 
-            while i < len(history_rows) and history_rows[i]["role"] == MessageRole.TOOL_CALL:
-                tc_row = history_rows[i]
-                tool_call_id = f"call_{uuid.uuid4().hex[:8]}"
-                tool_args = tc_row["tool_args"] if tc_row["tool_args"] else {}
-                tool_call_parts.append(ToolCallPart(
-                    tool_name=tc_row["tool_name"],
-                    args=tool_args,
-                    tool_call_id=tool_call_id,
-                ))
-
-                # Look ahead for matching tool_result
-                if i + 1 < len(history_rows) and history_rows[i + 1]["role"] == MessageRole.TOOL_RESULT:
-                    tr_row = history_rows[i + 1]
-                    result_content = json.dumps(tr_row["tool_result"]) if tr_row["tool_result"] else "{}"
-                    tool_return_parts.append(ToolReturnPart(
-                        tool_name=tr_row["tool_name"],
-                        content=result_content,
-                        tool_call_id=tool_call_id,
-                    ))
-                    i += 2
-                else:
-                    i += 1
-
-            # Add assistant response with tool calls
-            if tool_call_parts:
-                messages.append(ModelResponse(parts=tool_call_parts))
-            # Add tool returns as a request
-            if tool_return_parts:
-                messages.append(ModelRequest(parts=tool_return_parts))
-
-        elif role == MessageRole.TOOL_RESULT:
-            # Orphaned tool_result (shouldn't happen, but handle gracefully)
+        # Collect the whole run of tool rows.
+        block = []
+        while i < len(history_rows) and history_rows[i]["role"] in _TOOL_ROLES:
+            block.append(history_rows[i])
             i += 1
 
-        else:
-            i += 1
+        calls: list[ToolCallPart] = []
+        returns: dict[str, ToolReturnPart] = {}
+        for r in block:
+            if r["role"] != MessageRole.TOOL_CALL:
+                continue
+            calls.append(ToolCallPart(
+                tool_name=r["tool_name"],
+                args=_jsonb(r["tool_args"]) or {},
+                tool_call_id=_row_tool_call_id(r) or f"call_{uuid.uuid4().hex[:8]}",
+            ))
+
+        for r in block:
+            if r["role"] != MessageRole.TOOL_RESULT:
+                continue
+            match = _match_call(calls, returns, _row_tool_call_id(r), r["tool_name"])
+            if match is None:
+                continue  # orphaned result
+            result = _jsonb(r["tool_result"])
+            returns[match.tool_call_id] = ToolReturnPart(
+                tool_name=match.tool_name,
+                content=json.dumps(result) if result else "{}",
+                tool_call_id=match.tool_call_id,
+            )
+
+        if not calls:
+            continue
+        messages.append(ModelResponse(parts=calls))
+        messages.append(ModelRequest(parts=[
+            returns.get(c.tool_call_id) or ToolReturnPart(
+                tool_name=c.tool_name,
+                content="(no result recorded)",
+                tool_call_id=c.tool_call_id,
+            )
+            for c in calls
+        ]))
 
     return messages
+
+
+def _row_tool_call_id(row: Any) -> str | None:
+    try:
+        return row["tool_call_id"] or None
+    except KeyError:
+        return None
+
+
+def _jsonb(value: Any) -> Any:
+    """asyncpg returns jsonb as str unless a codec is set."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return None
+    return value
+
+
+def _match_call(calls: list, returns: dict, call_id: str | None, tool_name: str) -> Any:
+    if call_id:
+        for c in calls:
+            if c.tool_call_id == call_id:
+                return c if c.tool_call_id not in returns else None
+    for c in calls:
+        if c.tool_name == tool_name and c.tool_call_id not in returns:
+            return c
+    return None
 
 
 def _estimate_history_chars(message_history: list) -> int:
@@ -446,6 +498,7 @@ async def run_agent(
                                 await repo.add_message(
                                     session_id, MessageRole.TOOL_CALL,
                                     tool_name=tool_name, tool_args=tool_args,
+                                    tool_call_id=tool_call_id,
                                 )
 
                             elif isinstance(event, FunctionToolResultEvent):
@@ -469,6 +522,7 @@ async def run_agent(
                                 await repo.add_message(
                                     session_id, MessageRole.TOOL_RESULT,
                                     tool_name=tool_name, tool_result=result_dict,
+                                    tool_call_id=tool_call_id or None,
                                 )
 
         # Save assistant message (with thinking for UI display, never sent back to LLM)

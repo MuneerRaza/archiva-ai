@@ -1,11 +1,9 @@
 import uuid
 
 from fastapi import APIRouter, File, Form, Query, UploadFile
-
 from pydantic import BaseModel
 
 from app.api.deps import CurrentUser, DbConn, VerifiedWorkspaceId
-
 from app.models.file import (
     BulkDeleteRequest,
     FileDetailResponse,
@@ -15,28 +13,17 @@ from app.models.file import (
     MoveFilesRequest,
 )
 from app.models.responses import DataResponse, ListResponse, Pagination
+from app.models.workspace import WorkspaceSettingsModel
 from app.repositories.file import FileRepository, FileSortField, SortDirection
 from app.repositories.tag import TagRepository
-from app.config import StorageBackendType, settings
-from app.models.workspace import WorkspaceSettingsModel
 from app.services.file import FileService
+from app.services.storage import get_storage
 from app.services.storage.backend import StorageBackend
 
 router = APIRouter(tags=["files"])
 
-_storage: StorageBackend | None = None
-
-
 def _get_storage() -> StorageBackend:
-    global _storage
-    if _storage is None:
-        if settings.app.storage_backend == StorageBackendType.R2:
-            from app.services.storage.r2 import R2StorageBackend
-            _storage = R2StorageBackend()
-        else:
-            from app.services.storage.local import LocalStorageBackend
-            _storage = LocalStorageBackend()
-    return _storage
+    return get_storage()
 
 
 def _get_service(conn: DbConn, auto_ingest: bool = True) -> FileService:

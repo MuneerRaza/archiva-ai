@@ -3,11 +3,11 @@ import uuid
 from fastapi import APIRouter, Query
 
 from app.api.deps import DbConn, VerifiedWorkspaceId
-from app.config import settings, StorageBackendType
 from app.models.folder import FolderCreate, FolderResponse, FolderUpdate
 from app.models.responses import DataResponse
 from app.repositories.folder import FolderRepository
 from app.services.folder import FolderService
+from app.services.storage import get_storage
 from app.services.storage.backend import StorageBackend
 
 router = APIRouter(
@@ -15,19 +15,8 @@ router = APIRouter(
     tags=["folders"],
 )
 
-_storage: StorageBackend | None = None
-
-
 def _get_storage() -> StorageBackend:
-    global _storage
-    if _storage is None:
-        if settings.app.storage_backend == StorageBackendType.R2:
-            from app.services.storage.r2 import R2StorageBackend
-            _storage = R2StorageBackend()
-        else:
-            from app.services.storage.local import LocalStorageBackend
-            _storage = LocalStorageBackend()
-    return _storage
+    return get_storage()
 
 
 def _get_service(conn: DbConn, with_storage: bool = False) -> FolderService:

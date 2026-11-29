@@ -8,6 +8,11 @@ from app.models.processing import ProcessingStatus
 from app.repositories.base import BaseRepository
 
 
+# Postgres caps a tsvector at 1 MB, so full-text search indexes only the
+# start of very large documents. The full text is still stored and readable.
+TSV_MAX_CHARS = 200_000
+
+
 class ProcessingRepository(BaseRepository):
 
     async def create_job(
@@ -129,7 +134,8 @@ class ProcessingRepository(BaseRepository):
             INSERT INTO file_contents (file_id, raw_text, summary, overview, structure, page_count, word_count,
                                        language, tsv)
             VALUES ($1, $2::text, $3::text, $4::text, $5::jsonb, $6::int, $7::int, $8::text,
-                    CASE WHEN $2::text IS NOT NULL THEN to_tsvector('english', $2::text) ELSE NULL END)
+                    CASE WHEN $2::text IS NOT NULL
+                         THEN to_tsvector('english', left($2::text, $9::int)) ELSE NULL END)
             ON CONFLICT (file_id) DO UPDATE
                 SET raw_text = COALESCE(EXCLUDED.raw_text, file_contents.raw_text),
                     summary = COALESCE(EXCLUDED.summary, file_contents.summary),
@@ -139,7 +145,7 @@ class ProcessingRepository(BaseRepository):
                     word_count = COALESCE(EXCLUDED.word_count, file_contents.word_count),
                     language = COALESCE(EXCLUDED.language, file_contents.language),
                     tsv = CASE WHEN EXCLUDED.raw_text IS NOT NULL
-                               THEN to_tsvector('english', EXCLUDED.raw_text)
+                               THEN to_tsvector('english', left(EXCLUDED.raw_text, $9::int))
                                ELSE file_contents.tsv END,
                     updated_at = NOW()
             RETURNING *
@@ -152,6 +158,7 @@ class ProcessingRepository(BaseRepository):
             page_count,
             word_count,
             language,
+            TSV_MAX_CHARS,
         )
 
     async def delete_file_tables(self, file_id: uuid.UUID) -> None:

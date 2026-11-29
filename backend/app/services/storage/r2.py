@@ -1,5 +1,10 @@
 import asyncio
+import os
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path, PurePosixPath
 
 import boto3
 from botocore.config import Config as BotoConfig
@@ -57,6 +62,25 @@ class R2StorageBackend(StorageBackend):
         except Exception as e:
             logger.exception("r2_presign_failed", key=key)
             raise StorageError(f"Failed to generate download URL: {e}") from e
+
+    @asynccontextmanager
+    async def local_copy(self, key: str) -> AsyncIterator[Path]:
+        # Keep the extension: some extractors and transcription APIs use it.
+        suffix = PurePosixPath(key).suffix[:20]
+        fd, tmp = tempfile.mkstemp(prefix="archiva-", suffix=suffix)
+        os.close(fd)
+        path = Path(tmp)
+        try:
+            try:
+                await asyncio.to_thread(
+                    partial(self._client.download_file, self._bucket, key, tmp)
+                )
+            except Exception as e:
+                logger.exception("r2_download_failed", key=key)
+                raise StorageError(f"Failed to download file: {e}") from e
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
 
     async def delete(self, key: str) -> None:
         try:

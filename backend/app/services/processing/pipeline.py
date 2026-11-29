@@ -1,8 +1,8 @@
 """Processing pipeline — orchestrates extraction, transcription, and LLM steps for a file."""
 
+import asyncio
 import uuid
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 
 import asyncpg
 
@@ -24,7 +24,8 @@ from app.services.processing.events import (
     event_bus,
 )
 from app.services.processing.extractors.base import ExtractionResult
-from app.services.processing.extractors.factory import get_extractor
+from app.services.processing.extractors.factory import get_extractor, unsupported_reason
+from app.services.storage import get_storage
 
 logger = get_logger(__name__)
 
@@ -66,19 +67,20 @@ class ProcessingPipeline:
 
         job_row = await self._repo.create_job(file_id, workspace_id)
         job_id: uuid.UUID = job_row["id"]
-
-        await self._repo.update_file_status(file_id, FileStatus.PROCESSING)
-        await self._repo.update_job_status(job_id, ProcessingStatus.RUNNING, progress=0)
-        await event_bus.emit(ProcessingStarted(file_id=file_id, workspace_id=workspace_id))
-
         steps_result: dict[str, str] = {}
 
-        ingestion = (workspace_settings or WorkspaceSettingsModel()).ingestion
-
-        category = resolve_file_category(mime_type, filename)
-        decisions = self._resolve_steps(ingestion, category, step_overrides)
-
+        # Everything after job creation is inside the try, so a cancel or
+        # error at any point still closes the job out.
         try:
+            await self._repo.update_file_status(file_id, FileStatus.PROCESSING)
+            await self._repo.update_job_status(job_id, ProcessingStatus.RUNNING, progress=0)
+            await event_bus.emit(ProcessingStarted(file_id=file_id, workspace_id=workspace_id))
+
+            ingestion = (workspace_settings or WorkspaceSettingsModel()).ingestion
+
+            category = resolve_file_category(mime_type, filename)
+            decisions = self._resolve_steps(ingestion, category, step_overrides)
+
             # Track available text content through the pipeline
             raw_text: str | None = None
             summary_text: str | None = None
@@ -140,6 +142,16 @@ class ProcessingPipeline:
             await event_bus.emit(ProcessingCompleted(file_id=file_id, workspace_id=workspace_id))
             logger.info("pipeline_complete", file_id=str(file_id))
 
+        except asyncio.CancelledError:
+            # Reprocess (a new run replaces this one) or shutdown (the file
+            # stays `processing` and is requeued on startup). Close this job
+            # out but leave the file status to whoever runs next.
+            logger.info("pipeline_cancelled", file_id=str(file_id))
+            await self._repo.update_job_status(
+                job_id, ProcessingStatus.FAILED,
+                error_message="Cancelled", steps=steps_result,
+            )
+            raise
         except Exception as e:
             logger.exception("pipeline_error", file_id=str(file_id))
             await self._repo.update_file_status(file_id, FileStatus.FAILED)
@@ -208,14 +220,13 @@ class ProcessingPipeline:
         extractor = get_extractor(mime_type, filename)
 
         if extractor is None:
-            steps_result[ProcessingStep.EXTRACTION] = "skipped"
+            reason = unsupported_reason(mime_type, filename)
+            steps_result[ProcessingStep.EXTRACTION] = f"skipped: {reason}" if reason else "skipped"
             logger.info("no_extractor", file_id=str(file_id), mime_type=mime_type)
             return None
 
-        from app.config import settings
-        file_path = Path(settings.app.local_storage_path) / storage_key
-
-        result = await extractor.extract(file_path, mime_type)
+        async with get_storage().local_copy(storage_key) as file_path:
+            result = await extractor.extract(file_path, mime_type)
         steps_result[ProcessingStep.EXTRACTION] = "completed"
 
         await self._repo.upsert_file_content(
@@ -272,10 +283,8 @@ class ProcessingPipeline:
             from app.services.transcription.factory import get_transcription_provider
             provider = get_transcription_provider(row)
 
-            from app.config import settings
-            file_path = Path(settings.app.local_storage_path) / storage_key
-
-            result = await provider.transcribe(file_path)
+            async with get_storage().local_copy(storage_key) as file_path:
+                result = await provider.transcribe(file_path)
 
             if not result.text:
                 steps_result[ProcessingStep.TRANSCRIPTION] = "skipped"

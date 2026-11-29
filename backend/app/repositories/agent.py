@@ -112,12 +112,14 @@ class AgentRepository(BaseRepository):
         tool_result: dict | None = None,
         token_count: int | None = None,
         thinking: str | None = None,
+        tool_call_id: str | None = None,
     ) -> asyncpg.Record:
         return await self._conn.fetchrow(
             """
             INSERT INTO agent_messages
-                (session_id, role, content, tool_name, tool_args, tool_result, token_count, thinking)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)
+                (session_id, role, content, tool_name, tool_args, tool_result,
+                 token_count, thinking, tool_call_id)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)
             RETURNING *
             """,
             session_id,
@@ -128,17 +130,22 @@ class AgentRepository(BaseRepository):
             json.dumps(tool_result) if tool_result else None,
             token_count,
             thinking,
+            tool_call_id,
         )
 
     async def get_messages(
         self, session_id: uuid.UUID, limit: int = 200,
     ) -> list[asyncpg.Record]:
+        """The newest `limit` messages, oldest first."""
         return await self._conn.fetch(
             """
-            SELECT * FROM agent_messages
-            WHERE session_id = $1
+            SELECT * FROM (
+                SELECT * FROM agent_messages
+                WHERE session_id = $1
+                ORDER BY created_at DESC
+                LIMIT $2
+            ) recent
             ORDER BY created_at ASC
-            LIMIT $2
             """,
             session_id,
             limit,

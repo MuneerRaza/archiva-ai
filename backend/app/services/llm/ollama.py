@@ -33,11 +33,13 @@ class OllamaProvider(LLMProvider):
 
     async def test_connection(self) -> tuple[bool, str]:
         try:
-            client = get_client(self._base_url, timeout=10.0)
-            response = await client.post(
-                f"{self._base_url}/api/show",
-                json={"model": self._model},
-            )
+            # Short-lived client: a test must not set the timeout of the
+            # shared client that real summary calls use later.
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    f"{self._base_url}/api/show",
+                    json={"model": self._model},
+                )
             if response.status_code == 404:
                 return (False, f"Model '{self._model}' not found")
             response.raise_for_status()
