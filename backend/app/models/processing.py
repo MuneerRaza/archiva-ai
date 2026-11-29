@@ -19,6 +19,8 @@ class ProcessingStep(StrEnum):
     STRUCTURE = "structure"
     TABLES = "tables"
     OVERVIEW = "overview"
+    OCR = "ocr"
+    DESCRIPTION = "description"
 
 
 class ProcessingJobResponse(BaseModel):

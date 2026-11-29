@@ -126,13 +126,17 @@ class ProcessingRepository(BaseRepository):
         page_count: int | None = None,
         word_count: int | None = None,
         language: str | None = None,
+        category: str | None = None,
+        facts: dict | None = None,
     ) -> asyncpg.Record:
         structure_json = json.dumps(structure) if structure is not None else None
+        facts_json = json.dumps(facts) if facts is not None else None
         return await self._conn.fetchrow(
             """
             INSERT INTO file_contents (file_id, raw_text, summary, overview, structure, page_count, word_count,
-                                       language, tsv)
+                                       language, category, facts, tsv)
             VALUES ($1, $2::text, $3::text, $4::text, $5::jsonb, $6::int, $7::int, $8::text,
+                    $10::text, $11::jsonb,
                     CASE WHEN $2::text IS NOT NULL
                          THEN to_tsvector('english', left($2::text, $9::int)) ELSE NULL END)
             ON CONFLICT (file_id) DO UPDATE
@@ -143,6 +147,8 @@ class ProcessingRepository(BaseRepository):
                     page_count = COALESCE(EXCLUDED.page_count, file_contents.page_count),
                     word_count = COALESCE(EXCLUDED.word_count, file_contents.word_count),
                     language = COALESCE(EXCLUDED.language, file_contents.language),
+                    category = COALESCE(EXCLUDED.category, file_contents.category),
+                    facts = COALESCE(EXCLUDED.facts, file_contents.facts),
                     tsv = CASE WHEN EXCLUDED.raw_text IS NOT NULL
                                THEN to_tsvector('english', left(EXCLUDED.raw_text, $9::int))
                                ELSE file_contents.tsv END,
@@ -158,7 +164,57 @@ class ProcessingRepository(BaseRepository):
             word_count,
             language,
             TSV_MAX_CHARS,
+            category,
+            facts_json,
         )
+
+    async def workspace_vocabulary(self, workspace_id: uuid.UUID) -> tuple[list[str], list[str]]:
+        """Categories and tag names already used in a workspace, most used first."""
+        categories = await self._conn.fetch(
+            """
+            SELECT fc.category FROM file_contents fc JOIN files f ON f.id = fc.file_id
+            WHERE f.workspace_id = $1 AND fc.category IS NOT NULL
+            GROUP BY fc.category ORDER BY COUNT(*) DESC LIMIT 30
+            """,
+            workspace_id,
+        )
+        tags = await self._conn.fetch(
+            """
+            SELECT t.name FROM tags t LEFT JOIN file_tags ft ON ft.tag_id = t.id
+            WHERE t.workspace_id = $1 GROUP BY t.id ORDER BY COUNT(ft.file_id) DESC, t.name LIMIT 150
+            """,
+            workspace_id,
+        )
+        return [r["category"] for r in categories], [r["name"] for r in tags]
+
+    async def replace_auto_tags(
+        self, file_id: uuid.UUID, workspace_id: uuid.UUID, names: list[str],
+    ) -> None:
+        """Set the processing-made tags of a file. Tags the user added are kept."""
+        async with self._conn.transaction():
+            await self._conn.execute(
+                "DELETE FROM file_tags WHERE file_id = $1 AND auto", file_id,
+            )
+            if not names:
+                return
+            await self._conn.execute(
+                """
+                INSERT INTO tags (workspace_id, name) SELECT $1, unnest($2::text[])
+                ON CONFLICT (workspace_id, name) DO NOTHING
+                """,
+                workspace_id,
+                names,
+            )
+            await self._conn.execute(
+                """
+                INSERT INTO file_tags (file_id, tag_id, auto)
+                SELECT $1, id, true FROM tags WHERE workspace_id = $2 AND name = ANY($3::text[])
+                ON CONFLICT (file_id, tag_id) DO NOTHING
+                """,
+                file_id,
+                workspace_id,
+                names,
+            )
 
     async def delete_file_tables(self, file_id: uuid.UUID) -> None:
         await self._conn.execute(

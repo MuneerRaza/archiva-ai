@@ -105,6 +105,7 @@ async def ls(
     recursive: bool = False,
     file_type: str | None = None,
     tag: str | None = None,
+    category: str | None = None,
     limit: int = 50,
 ) -> str:
     """List folders and files by path, like `ls` and glob.
@@ -116,6 +117,7 @@ async def ls(
         recursive: Include files in all subfolders.
         file_type: Only this kind: pdf, word, spreadsheet, csv, text, image, audio or video.
         tag: Only files with this tag.
+        category: Only files in this category (e.g. Finance, Legal), as set by processing.
         limit: Max entries to return (1-200).
     """
     deps = ctx.deps
@@ -159,7 +161,7 @@ async def ls(
         rows = await conn.fetch(
             f"""
             SELECT f.id, {FILE_PATH_SQL} AS path, f.name, f.mime_type, f.status,
-                   f.updated_at, fc.page_count, left(fc.overview, 160) AS overview,
+                   f.updated_at, fc.page_count, left(fc.overview, 160) AS overview, fc.category,
                    ARRAY(SELECT t.name FROM file_tags ft JOIN tags t ON t.id = ft.tag_id
                          WHERE ft.file_id = f.id ORDER BY t.name) AS tags
             FROM files f
@@ -186,6 +188,8 @@ async def ls(
     if file_type:
         want = file_type.lower()
         rows = [r for r in rows if _kind(r["mime_type"], r["name"]).lower().startswith(want[:4])]
+    if category:
+        rows = [r for r in rows if (r["category"] or "").lower() == category.lower()]
     if tag:
         rows = [r for r in rows if tag.lower() in [t.lower() for t in r["tags"]]]
     if not pattern:
@@ -200,6 +204,8 @@ async def ls(
         if r["page_count"]:
             meta.append(f"{r['page_count']}p")
         meta.append(r["updated_at"].strftime("%Y-%m-%d"))
+        if r["category"]:
+            meta.append(r["category"])
         if r["tags"]:
             meta.append("tags: " + ", ".join(r["tags"]))
         line = f"  {paths[r['id']]}  [{' · '.join(meta)}]{_STATUS_NOTE.get(r['status'], '')}"
@@ -234,7 +240,7 @@ async def outline(ctx: RunContext[AgentDeps], path: str) -> str:
             return entry
         content = await conn.fetchrow(
             """
-            SELECT summary, overview, structure, page_count, word_count, language,
+            SELECT summary, overview, structure, page_count, word_count, language, category, facts,
                    length(raw_text) AS chars,
                    array_length(string_to_array(raw_text, E'\\n'), 1) AS line_count
             FROM file_contents WHERE file_id = $1
@@ -266,8 +272,18 @@ async def outline(ctx: RunContext[AgentDeps], path: str) -> str:
         if content["language"]:
             meta.append(f"language {content['language']}")
     out.append("  " + " · ".join(meta))
+    if content and content["category"]:
+        out.append(f"  category: {content['category']}")
     if tags:
         out.append("  tags: " + ", ".join(t["name"] for t in tags))
+    facts = content["facts"] if content else None
+    if isinstance(facts, str):
+        facts = json.loads(facts)
+    if facts:
+        out.append("\nKey facts:")
+        for key, value in facts.items():
+            shown = "; ".join(map(str, value)) if isinstance(value, list) else value
+            out.append(f"  {key.replace('_', ' ')}: {shown}")
 
     if content and content["overview"]:
         out.append(f"\nOverview: {content['overview'].strip()}")
@@ -485,6 +501,10 @@ async def read(
 
     view = TextView.from_text(raw)
     total = len(view.lines)
+    if page is not None and not view.page_count:
+        page = None  # unpaged text (txt, transcript): read from the start
+        if start_line == 1 and lines == 200:
+            lines = 500
     if page is not None:
         rng = view.page_range(page)
         if not rng:

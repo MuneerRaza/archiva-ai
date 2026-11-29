@@ -86,6 +86,8 @@ class FileContentResponse(BaseModel):
     page_count: int | None
     word_count: int | None
     language: str | None
+    category: str | None = None
+    facts: dict | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -99,7 +101,12 @@ class FileContentResponse(BaseModel):
         structure = r["structure"]
         if isinstance(structure, str):
             structure = _json.loads(structure)
+        facts = r.get("facts")
+        if isinstance(facts, str):
+            facts = _json.loads(facts)
         return cls(
+            category=r.get("category"),
+            facts=facts,
             id=r["id"],
             file_id=r["file_id"],
             raw_text=r["raw_text"],

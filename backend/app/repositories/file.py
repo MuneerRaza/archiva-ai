@@ -201,7 +201,7 @@ class FileRepository(BaseRepository):
         return await self._conn.fetchrow(
             """
             SELECT id, file_id, raw_text, summary, overview, structure,
-                   page_count, word_count, language, created_at, updated_at
+                   page_count, word_count, language, category, facts, created_at, updated_at
             FROM file_contents
             WHERE file_id = $1
             ORDER BY created_at DESC

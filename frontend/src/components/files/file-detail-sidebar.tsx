@@ -162,6 +162,30 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
             </div>
           )}
 
+          {/* Category + key facts (from processing) */}
+          {(content?.category || (content?.facts && Object.keys(content.facts).length > 0)) && (
+            <div className="border-b border-[var(--overlay-6)] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <SectionLabel>Key facts</SectionLabel>
+                {content?.category && (
+                  <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                    {content.category}
+                  </span>
+                )}
+              </div>
+              {content?.facts && (
+                <dl className="space-y-1.5 text-[12px]">
+                  {Object.entries(content.facts).map(([key, value]) => (
+                    <div key={key} className="grid grid-cols-[88px_1fr] gap-2">
+                      <dt className="capitalize text-muted-foreground">{key.replace(/_/g, " ")}</dt>
+                      <dd className="text-foreground/80">{Array.isArray(value) ? value.join(", ") : value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
+          )}
+
           {/* Tags */}
           <div className="p-4 space-y-3">
             <SectionLabel icon={<Tag className="h-3 w-3" />}>Tags</SectionLabel>

@@ -176,3 +176,11 @@ async def test_outline_shows_sample_rows_and_empty_hint(ws: SimpleNamespace) -> 
     assert "e.g. Northwind | 42,000" in out
     empty = await T.query_table(ws, "/Finance/spend.xlsx", "SELECT * FROM t1 WHERE supplier = 'northwind ltd'")
     assert "SELECT DISTINCT" in empty
+
+
+async def test_read_page_on_unpaged_text(
+    db: asyncpg.Connection, tenants: tuple[Tenant, Tenant], ws: SimpleNamespace,
+) -> None:
+    await _add_file(db, tenants[0], "notes.txt", "text/plain", "line one\nline two")
+    out = await T.read(ws, "/notes.txt", page=1)
+    assert "1│line one" in out and "no page" not in out

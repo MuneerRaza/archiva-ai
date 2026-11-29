@@ -58,6 +58,7 @@ export interface DocumentSettings {
   summary: boolean;
   structure: boolean;
   tables: boolean;
+  ocr: boolean;
 }
 
 export interface TextSettings {
@@ -270,6 +271,10 @@ export interface FileContent {
   page_count: number | null;
   word_count: number | null;
   language: string | null;
+  /** Set by processing: broad area like "Finance". */
+  category: string | null;
+  /** Set by processing: document_type, title, date, people, organizations, amounts. */
+  facts: Record<string, string | string[]> | null;
   created_at: string;
   updated_at: string;
 }

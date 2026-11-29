@@ -103,7 +103,7 @@ const DEFAULT_SETTINGS: WorkspaceSettingsType = {
     summary_length: "medium",
     summary_instructions: "",
     generate_overview: true,
-    document: { summary: true, structure: true, tables: true },
+    document: { summary: true, structure: true, tables: true, ocr: true },
     text: { summary: true },
     spreadsheet: { summary: false },
     image: { description: false },
@@ -752,7 +752,7 @@ function AIModelsSection({
       {/* Overview LLM */}
       <ModelAssignment
         title="Overview LLM"
-        description="Used for generating concise file overviews during ingestion."
+        description="Used to organize files: overview, category, tags and key facts. Falls back to the Summary LLM."
         icon={BookOpen}
         models={llmModels}
         selectedId={settings.ingestion.overview_model_id}
@@ -1058,9 +1058,9 @@ function IngestionSection({
       <div className="rounded-lg border border-[var(--overlay-8)] bg-card p-4 space-y-4">
         <div className="flex items-center justify-between">
           <div className="space-y-0.5">
-            <p className="text-[14px] font-medium">Overview Generation</p>
+            <p className="text-[14px] font-medium">Auto-organize</p>
             <p className="text-[12px] text-muted-foreground">
-              Generates a 1-2 sentence overview for each file. Improves agent search accuracy. Works independently of summary settings.
+              Gives each file a short overview, a category, tags and key facts (dates, people, amounts). Uses the overview model, or the summary model if none is set. Your own tags are never changed.
             </p>
           </div>
           <Switch
@@ -1111,6 +1111,16 @@ function IngestionSection({
               onCheckedChange={(v) =>
                 updateIngestion({ document: { ...ingestion.document, tables: v } })
               }
+            />
+            <SettingSwitch
+              label="Read scanned pages"
+              description="OCR pages without text"
+              checked={ingestion.document.ocr}
+              onCheckedChange={(v) =>
+                updateIngestion({ document: { ...ingestion.document, ocr: v } })
+              }
+              disabled={!hasVisionModel}
+              disabledHint="Configure a vision model in AI Models tab"
             />
           </div>
         </CategoryCard>

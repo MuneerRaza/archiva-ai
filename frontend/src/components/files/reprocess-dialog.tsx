@@ -28,7 +28,7 @@ const STEP_DEFS: Record<string, StepDef> = {
   extraction: { id: "extraction", label: "Extraction", description: "Re-extract text content from the file" },
   transcription: { id: "transcription", label: "Transcription", description: "Transcribe audio using speech-to-text" },
   description: { id: "description", label: "Description", description: "Generate a description using vision model" },
-  overview: { id: "overview", label: "Overview", description: "Generate a brief 1-2 sentence overview" },
+  overview: { id: "overview", label: "Organize", description: "Overview, category, tags and key facts" },
   summary: { id: "summary", label: "Summary", description: "Generate an AI summary of the content" },
   structure: { id: "structure", label: "Structure", description: "Extract document structure and headings" },
 };

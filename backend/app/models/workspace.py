@@ -48,6 +48,8 @@ class DocumentSettings(BaseModel):
     summary: bool = True
     structure: bool = True
     tables: bool = True
+    # Read scanned pages (no text layer) with the vision model.
+    ocr: bool = True
 
 
 class TextSettings(BaseModel):
