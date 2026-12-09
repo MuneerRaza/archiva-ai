@@ -153,7 +153,9 @@ export function UploadProgress({ workspaceId }: UploadProgressProps) {
             <>
               <Upload className="h-4 w-4 shrink-0 text-blue-400" />
               <span className="flex-1 text-[13px] font-medium">
-                {isFolderActive && folderPhase === "creating-folders" ? (
+                {isFolderActive && folderPhase === "checking" ? (
+                  "Checking for duplicates…"
+                ) : isFolderActive && folderPhase === "creating-folders" ? (
                   foldersTotal > 0
                     ? `Creating folders ${foldersDone} / ${foldersTotal}...`
                     : "Creating folders..."

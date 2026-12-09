@@ -1,6 +1,13 @@
 import { create } from "zustand";
 
-export type FolderUploadPhase = "idle" | "creating-folders" | "uploading" | "done";
+export type FolderUploadPhase = "idle" | "checking" | "creating-folders" | "uploading" | "done";
+
+export interface DuplicateItem {
+  name: string;
+  existingPath: string;
+}
+
+export type DuplicateChoice = "skip" | "keep" | "cancel";
 
 interface UploadState {
   folderPhase: FolderUploadPhase;
@@ -10,14 +17,20 @@ interface UploadState {
   foldersTotal: number;
   foldersDone: number;
   abortController: AbortController | null;
+  /** Set while the uploader waits for the user to decide about duplicates. */
+  duplicatePrompt: { items: DuplicateItem[]; resolve: (c: DuplicateChoice) => void } | null;
 }
 
 interface UploadActions {
-  startFolderUpload: (fileCount: number, folderCount: number) => void;
+  start: (fileCount: number) => void;
+  setTotal: (fileCount: number) => void;
+  setFolderCount: (folderCount: number) => void;
   setPhase: (phase: FolderUploadPhase) => void;
   onFolderCreated: () => void;
   onFileUploaded: () => void;
   onFileFailed: () => void;
+  askDuplicates: (items: DuplicateItem[]) => Promise<DuplicateChoice>;
+  answerDuplicates: (choice: DuplicateChoice) => void;
   cancelFolderUpload: () => void;
   reset: () => void;
 }
@@ -30,32 +43,33 @@ const initialState: UploadState = {
   foldersTotal: 0,
   foldersDone: 0,
   abortController: null,
+  duplicatePrompt: null,
 };
 
 export const useUploadStore = create<UploadState & UploadActions>((set, get) => ({
   ...initialState,
 
-  startFolderUpload: (fileCount, folderCount) =>
-    set({
-      folderPhase: "creating-folders",
-      total: fileCount,
-      done: 0,
-      failed: 0,
-      foldersTotal: folderCount,
-      foldersDone: 0,
-      abortController: new AbortController(),
-    }),
+  start: (fileCount) =>
+    set({ ...initialState, folderPhase: "checking", total: fileCount, abortController: new AbortController() }),
 
+  setTotal: (fileCount) => set({ total: fileCount }),
+  setFolderCount: (folderCount) => set({ foldersTotal: folderCount, foldersDone: 0 }),
   setPhase: (phase) => set({ folderPhase: phase }),
-
   onFolderCreated: () => set((s) => ({ foldersDone: s.foldersDone + 1 })),
-
   onFileUploaded: () => set((s) => ({ done: s.done + 1 })),
-
   onFileFailed: () => set((s) => ({ failed: s.failed + 1 })),
 
+  askDuplicates: (items) =>
+    new Promise<DuplicateChoice>((resolve) => set({ duplicatePrompt: { items, resolve } })),
+
+  answerDuplicates: (choice) => {
+    get().duplicatePrompt?.resolve(choice);
+    set({ duplicatePrompt: null });
+  },
+
   cancelFolderUpload: () => {
-    const { abortController } = get();
+    const { abortController, duplicatePrompt } = get();
+    duplicatePrompt?.resolve("cancel");
     abortController?.abort();
     set({ ...initialState });
   },

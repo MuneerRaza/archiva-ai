@@ -14,35 +14,6 @@ interface FileDownloadResponse {
   expires_in: number;
 }
 
-export function useUploadFile(workspaceId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: ["upload-file"],
-    mutationFn: ({
-      file,
-      folderId,
-    }: {
-      file: File;
-      folderId: string | null;
-    }) => {
-      const formData = new FormData();
-      formData.append("file", file);
-      if (folderId) {
-        formData.append("folder_id", folderId);
-      }
-      return api.upload<DataResponse<FileItem>>(
-        `/workspaces/${workspaceId}/files`,
-        formData,
-      );
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["browse", workspaceId],
-      });
-    },
-  });
-}
-
 export function useUpdateFile(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({

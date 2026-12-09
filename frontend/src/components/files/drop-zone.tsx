@@ -3,8 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 
-import { useFolderUpload } from "@/hooks/use-folder-upload";
-import { useUploadFile } from "@/lib/queries/files";
+import { useUploader } from "@/hooks/use-uploader";
 import { useFileBrowserStore } from "@/stores/file-browser-store";
 
 interface DropZoneProps {
@@ -59,8 +58,7 @@ function readDirectoryFiles(
 export function DropZone({ workspaceId, children }: DropZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const { currentFolderId } = useFileBrowserStore();
-  const uploadFile = useUploadFile(workspaceId);
-  const folderUpload = useFolderUpload(workspaceId, currentFolderId);
+  const uploader = useUploader(workspaceId, currentFolderId);
   const dragCounter = useRef(0);
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
@@ -89,48 +87,32 @@ export function DropZone({ workspaceId, children }: DropZoneProps) {
       setIsDragging(false);
       dragCounter.current = 0;
 
-      const items = e.dataTransfer.items;
+      // Read everything the drop holds synchronously first: the DataTransfer
+      // is emptied as soon as this handler awaits anything.
+      const items = Array.from(e.dataTransfer.items ?? []);
       const looseFiles: File[] = [];
-      const directoryFiles: File[] = [];
-
-      if (items && items.length > 0) {
-        // Check for directory entries via webkitGetAsEntry
-        const entries: { entry: FileSystemEntry; item: DataTransferItem }[] = [];
-        for (let i = 0; i < items.length; i++) {
-          const entry = items[i].webkitGetAsEntry?.();
-          if (entry) {
-            entries.push({ entry, item: items[i] });
-          }
-        }
-
-        for (const { entry, item } of entries) {
-          if (entry.isDirectory) {
-            const files = await readDirectoryFiles(
-              entry as FileSystemDirectoryEntry,
-              entry.name,
-            );
-            directoryFiles.push(...files);
+      const folders: FileSystemDirectoryEntry[] = [];
+      if (items.length > 0) {
+        for (const item of items) {
+          const entry = item.webkitGetAsEntry?.();
+          if (entry?.isDirectory) {
+            folders.push(entry as FileSystemDirectoryEntry);
           } else {
             const file = item.getAsFile();
             if (file) looseFiles.push(file);
           }
         }
       } else {
-        // Fallback: no items API
         looseFiles.push(...Array.from(e.dataTransfer.files));
       }
 
-      // Upload directories via folder upload hook
-      if (directoryFiles.length > 0) {
-        folderUpload.mutate(directoryFiles);
-      }
-
-      // Upload loose files individually
-      for (const file of looseFiles) {
-        uploadFile.mutate({ file, folderId: currentFolderId });
-      }
+      const folderFiles = (
+        await Promise.all(folders.map((dir) => readDirectoryFiles(dir, dir.name)))
+      ).flat();
+      const all = [...looseFiles, ...folderFiles];
+      if (all.length > 0) uploader.mutate(all);
     },
-    [currentFolderId, uploadFile, folderUpload],
+    [uploader],
   );
 
   return (

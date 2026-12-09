@@ -111,9 +111,10 @@ export const api = {
       body: body ? JSON.stringify(body) : undefined,
     }),
 
-  upload: <T>(path: string, formData: FormData) =>
+  upload: <T>(path: string, formData: FormData, signal?: AbortSignal) =>
     request<T>(path, {
       method: "POST",
       body: formData,
+      signal,
     }),
 };

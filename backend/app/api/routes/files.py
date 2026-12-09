@@ -1,9 +1,13 @@
+import hashlib
+import json
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, File, Form, Query, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, DbConn, VerifiedWorkspaceId
+from app.exceptions import ValidationError
 from app.models.file import (
     BulkDeleteRequest,
     FileDetailResponse,
@@ -26,6 +30,13 @@ def _get_storage() -> StorageBackend:
     return get_storage()
 
 
+async def _auto_ingest(conn: DbConn, workspace_id: uuid.UUID) -> bool:
+    raw = await conn.fetchval("SELECT settings FROM workspaces WHERE id = $1", workspace_id)
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    return WorkspaceSettingsModel.model_validate(raw or {}).ingestion.auto_ingest
+
+
 def _get_service(conn: DbConn, auto_ingest: bool = True) -> FileService:
     return FileService(FileRepository(conn), _get_storage(), TagRepository(conn), auto_ingest=auto_ingest)
 
@@ -43,18 +54,7 @@ async def upload_file(
     folder_id: uuid.UUID | None = Form(default=None),
 ) -> DataResponse[FileResponse]:
     data = await file.read()
-
-    # Check workspace auto_ingest setting
-    ws_row = await conn.fetchrow("SELECT settings FROM workspaces WHERE id = $1", workspace_id)
-    ws_settings = WorkspaceSettingsModel()
-    if ws_row and ws_row["settings"]:
-        raw = ws_row["settings"]
-        if isinstance(raw, str):
-            import json as _json
-            raw = _json.loads(raw)
-        ws_settings = WorkspaceSettingsModel.model_validate(raw)
-
-    service = _get_service(conn, auto_ingest=ws_settings.ingestion.auto_ingest)
+    service = _get_service(conn, auto_ingest=await _auto_ingest(conn, workspace_id))
     result = await service.upload_file(
         workspace_id=workspace_id,
         folder_id=folder_id,
@@ -64,6 +64,126 @@ async def upload_file(
         uploaded_by=user.id,
     )
     return DataResponse(data=result)
+
+
+class DuplicateCheck(BaseModel):
+    hashes: list[str] = Field(max_length=5000)
+
+
+class DuplicateMatch(BaseModel):
+    hash: str
+    file_id: uuid.UUID
+    path: str
+
+
+@router.post(
+    "/workspaces/{workspace_id}/files/duplicates",
+    response_model=DataResponse[list[DuplicateMatch]],
+)
+async def find_duplicates(
+    workspace_id: VerifiedWorkspaceId, conn: DbConn, body: DuplicateCheck,
+) -> DataResponse[list[DuplicateMatch]]:
+    """Which of these SHA-256 hashes already exist in the workspace (one match each)."""
+    rows = await FileRepository(conn).find_by_hashes(workspace_id, [h.lower() for h in body.hashes])
+    return DataResponse(data=[
+        DuplicateMatch(hash=r["content_hash"], file_id=r["id"], path=r["path"]) for r in rows
+    ])
+
+
+class ArchiveImportResult(BaseModel):
+    folder_id: uuid.UUID | None  # None when nothing new was imported
+    folder_name: str
+    files_created: int
+    duplicates_skipped: int
+    junk_skipped: int
+    too_big_skipped: list[str]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/files/archive",
+    response_model=DataResponse[ArchiveImportResult],
+    status_code=201,
+)
+async def import_archive(
+    workspace_id: VerifiedWorkspaceId,
+    conn: DbConn,
+    user: CurrentUser,
+    file: UploadFile = File(),
+    folder_id: uuid.UUID | None = Form(default=None),
+    on_duplicate: Literal["skip", "keep"] = Form(default="skip"),
+) -> DataResponse[ArchiveImportResult]:
+    """Unpack a .zip/.tar(.gz) into a new folder named after it, keeping its structure."""
+    from app.models.folder import FolderCreate
+    from app.repositories.folder import FolderRepository
+    from app.services import archive
+    from app.services.folder import FolderService
+
+    filename = file.filename or "archive.zip"
+    if not archive.is_archive(filename):
+        raise ValidationError("Not an archive: use .zip, .tar, .tar.gz or .tgz")
+    data = await file.read()
+
+    service = _get_service(conn, auto_ingest=await _auto_ingest(conn, workspace_id))
+    await service.ensure_folder_in_workspace(workspace_id, folder_id)
+    folders = FolderService(FolderRepository(conn))
+    repo = FileRepository(conn)
+
+    skipped = archive.Skipped()
+    entries = list(archive.read_entries(data, filename, skipped))
+    top = archive.strip_common_root(entries)
+
+    # Drop duplicates first, so nothing (not even a folder) is created for them.
+    duplicates = 0
+    if on_duplicate == "skip":
+        hashes = [hashlib.sha256(e.data).hexdigest() for e in entries]
+        existing = {r["content_hash"] for r in await repo.find_by_hashes(workspace_id, list(set(hashes)))}
+        kept, seen = [], set()
+        for e, h in zip(entries, hashes, strict=True):
+            if h in existing or h in seen:
+                duplicates += 1
+                continue
+            seen.add(h)
+            kept.append(e)
+        entries = kept
+
+    root_id: uuid.UUID | None = None
+    root_name = ""
+    if entries:
+        siblings = {f.name for f in await folders.list_folders(workspace_id, folder_id)}
+        root_name = archive.unique_name(top or archive.archive_stem(filename), siblings)
+        root = await folders.ensure_folder(workspace_id, FolderCreate(name=root_name, parent_id=folder_id))
+        root_id = root.id
+
+    folder_ids: dict[tuple[str, ...], uuid.UUID] = {(): root_id} if root_id else {}
+    created = 0
+    for entry in entries:
+        parent: tuple[str, ...] = ()
+        for part in entry.folders:
+            key = (*parent, part)
+            if key not in folder_ids:
+                made = await folders.ensure_folder(
+                    workspace_id, FolderCreate(name=part, parent_id=folder_ids[parent]),
+                )
+                folder_ids[key] = made.id
+            parent = key
+        await service.upload_file(
+            workspace_id=workspace_id,
+            folder_id=folder_ids[parent],
+            filename=entry.name,
+            content_type=entry.mime_type,
+            data=entry.data,
+            uploaded_by=user.id,
+        )
+        created += 1
+
+    return DataResponse(data=ArchiveImportResult(
+        folder_id=root_id,
+        folder_name=root_name,
+        files_created=created,
+        duplicates_skipped=duplicates,
+        junk_skipped=skipped.junk,
+        too_big_skipped=skipped.names[:20],
+    ))
 
 
 @router.get(

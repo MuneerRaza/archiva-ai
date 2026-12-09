@@ -15,10 +15,11 @@ import { RenameDialog } from "@/components/files/rename-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDragSelect } from "@/hooks/use-drag-select";
-import { useFolderUpload } from "@/hooks/use-folder-upload";
+import { useUploader } from "@/hooks/use-uploader";
+import { DuplicateDialog } from "@/components/files/duplicate-dialog";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useBrowse } from "@/lib/queries/browse";
-import { useBulkDeleteFiles, useDeleteFile, useMoveFiles, useUploadFile } from "@/lib/queries/files";
+import { useBulkDeleteFiles, useDeleteFile, useMoveFiles } from "@/lib/queries/files";
 import { useDeleteFolder } from "@/lib/queries/folders";
 import { useWorkspace } from "@/lib/queries/workspaces";
 import { useFileBrowserStore } from "@/stores/file-browser-store";
@@ -108,12 +109,11 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
   const browseQuery = useBrowse(workspaceId, currentFolderId, sortBy, sortDir);
   const { data: workspace } = useWorkspace(workspaceId);
   const ingestion = workspace?.settings?.ingestion;
-  const uploadFile = useUploadFile(workspaceId);
   const bulkDelete = useBulkDeleteFiles(workspaceId);
   const deleteFile = useDeleteFile(workspaceId);
   const deleteFolder = useDeleteFolder(workspaceId);
   const moveFiles = useMoveFiles(workspaceId);
-  const folderUpload = useFolderUpload(workspaceId, currentFolderId);
+  const uploader = useUploader(workspaceId, currentFolderId);
   const rawFolders = browseQuery.data?.folders ?? [];
   const rawFiles = browseQuery.data?.files ?? [];
 
@@ -234,20 +234,10 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
     folderInputRef.current?.click();
   }
 
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+  // Both pickers (files, or a whole folder) go through the same uploader.
+  function handlePicked(e: React.ChangeEvent<HTMLInputElement>) {
     const fileList = e.target.files;
-    if (!fileList) return;
-
-    for (const file of Array.from(fileList)) {
-      uploadFile.mutate({ file, folderId: currentFolderId });
-    }
-    e.target.value = "";
-  }
-
-  function handleFolderChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    folderUpload.mutate(Array.from(fileList));
+    if (fileList && fileList.length > 0) uploader.mutate(Array.from(fileList));
     e.target.value = "";
   }
 
@@ -368,7 +358,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
         type="file"
         multiple
         className="hidden"
-        onChange={handleFileChange}
+        onChange={handlePicked}
       />
       <input
         ref={(el) => {
@@ -378,7 +368,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
         type="file"
         multiple
         className="hidden"
-        onChange={handleFolderChange}
+        onChange={handlePicked}
       />
 
       {isLoading || !hydrated ? (
@@ -479,6 +469,9 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
           }
         />
       )}
+
+      {/* Asks what to do with files already in the workspace */}
+      <DuplicateDialog />
 
       {/* Rename dialog — rendered in parent so it persists after context menu closes */}
       {renameTarget && (

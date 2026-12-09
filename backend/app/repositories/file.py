@@ -102,12 +102,13 @@ class FileRepository(BaseRepository):
         size_bytes: int,
         storage_key: str,
         uploaded_by: str,
+        content_hash: str | None = None,
     ) -> asyncpg.Record:
         return await self._conn.fetchrow(
             """
             INSERT INTO files (workspace_id, folder_id, name, original_name,
-                               mime_type, size_bytes, storage_key, uploaded_by)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                               mime_type, size_bytes, storage_key, uploaded_by, content_hash)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             RETURNING id, workspace_id, folder_id, name, original_name,
                       mime_type, size_bytes, storage_key, status, content_hash,
                       uploaded_by, created_at, updated_at
@@ -120,6 +121,23 @@ class FileRepository(BaseRepository):
             size_bytes,
             storage_key,
             uploaded_by,
+            content_hash,
+        )
+
+    async def find_by_hashes(
+        self, workspace_id: uuid.UUID, hashes: list[str],
+    ) -> list[asyncpg.Record]:
+        """Existing files with any of these SHA-256 hashes, with their paths."""
+        return await self._conn.fetch(
+            """
+            SELECT DISTINCT ON (f.content_hash) f.content_hash, f.id,
+                   COALESCE(fo.path, '') || '/' || f.name AS path
+            FROM files f LEFT JOIN folders fo ON fo.id = f.folder_id
+            WHERE f.workspace_id = $1 AND f.content_hash = ANY($2::text[])
+            ORDER BY f.content_hash, f.created_at
+            """,
+            workspace_id,
+            hashes,
         )
 
     async def update(

@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 from app.exceptions import NotFoundError, ValidationError
@@ -35,7 +36,7 @@ class FileService:
         self._tag_repo = tag_repo
         self._auto_ingest = auto_ingest
 
-    async def _ensure_folder(
+    async def ensure_folder_in_workspace(
         self, workspace_id: uuid.UUID, folder_id: uuid.UUID | None,
     ) -> None:
         """Reject folder ids that don't exist in this workspace."""
@@ -74,8 +75,9 @@ class FileService:
                 f"File too large ({size} bytes). Maximum is {MAX_FILE_SIZE} bytes."
             )
 
-        await self._ensure_folder(workspace_id, folder_id)
+        await self.ensure_folder_in_workspace(workspace_id, folder_id)
         filename = sanitize_filename(filename)
+        content_hash = hashlib.sha256(data).hexdigest()
         file_uuid = uuid.uuid4()
         storage_key = f"workspaces/{workspace_id}/files/{file_uuid}/{filename}"
 
@@ -90,6 +92,7 @@ class FileService:
             size_bytes=size,
             storage_key=storage_key,
             uploaded_by=uploaded_by,
+            content_hash=content_hash,
         )
 
         logger.info(
@@ -156,7 +159,7 @@ class FileService:
         data: FileUpdate,
     ) -> FileResponse:
         if not data.move_to_root:
-            await self._ensure_folder(workspace_id, data.folder_id)
+            await self.ensure_folder_in_workspace(workspace_id, data.folder_id)
         row = await self._repo.update(
             file_id=file_id,
             workspace_id=workspace_id,
@@ -213,7 +216,7 @@ class FileService:
         file_ids: list[uuid.UUID],
         target_folder_id: uuid.UUID | None,
     ) -> int:
-        await self._ensure_folder(workspace_id, target_folder_id)
+        await self.ensure_folder_in_workspace(workspace_id, target_folder_id)
         count = await self._repo.move_files(file_ids, workspace_id, target_folder_id)
         logger.info(
             "files_moved",
