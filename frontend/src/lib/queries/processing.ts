@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/lib/api";
+import { useUploadStore } from "@/stores/upload-store";
 import type { DataResponse, ListResponse, ProcessingJob } from "@/types/models";
 
 export function useProcessingStatus(
@@ -64,9 +65,13 @@ export function useProcessingHistory(workspaceId: string) {
         `/workspaces/${workspaceId}/processing/history?limit=300&latest_per_file=true`,
       ),
     select: (res) => res.data,
-    // Fast while anything is running; slower when idle, but never stop,
-    // so files uploaded later still show up.
+    // Always current when a page opens, not up to 30s old.
+    staleTime: 0,
+    // Fast while uploading or processing; slower when idle, but never stop,
+    // so files uploaded elsewhere still show up.
     refetchInterval: (query) => {
+      const phase = useUploadStore.getState().folderPhase;
+      if (phase !== "idle" && phase !== "done") return 2000;
       const jobs = query.state.data?.data;
       const active = jobs?.some((j) => j.status === "queued" || j.status === "running");
       return active ? 2500 : 10000;

@@ -45,20 +45,3 @@ export function useRenameFolder(workspaceId: string) {
     },
   });
 }
-
-export function useDeleteFolder(workspaceId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (folderId: string) =>
-      api.delete(`/workspaces/${workspaceId}/folders/${folderId}`),
-    onSuccess: () => {
-      toast.success("Folder deleted");
-      queryClient.invalidateQueries({
-        queryKey: ["browse", workspaceId],
-      });
-    },
-    onError: () => {
-      toast.error("Failed to delete folder");
-    },
-  });
-}

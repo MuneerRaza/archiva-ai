@@ -8,18 +8,21 @@
  *    workspace already has; if any, ask the user to skip them or keep both
  * 2. archives (.zip, .tar, .tar.gz, .tgz) go to the server, which unpacks them
  *    into a folder, keeping their structure
- * 3. other files: create their folders, then upload 6 at a time
+ * 3. other files: create their folders, then upload 4 at a time
  */
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/lib/api";
-import { useUploadStore } from "@/stores/upload-store";
+import { type UploadItem, useUploadStore } from "@/stores/upload-store";
 import type { DataResponse, FileItem, Folder } from "@/types/models";
 
 const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz)$/i;
 const HASH_LIMIT = 200 * 1024 * 1024; // hashing needs the file in memory
+// Browsers open at most 6 connections to one server over HTTP/1.1. Keep 2
+// free so the file list and Activity can refresh while big files upload.
+const UPLOAD_CONCURRENCY = 4;
 
 interface DuplicateMatch {
   hash: string;
@@ -107,6 +110,49 @@ async function importArchive(
   return res.data;
 }
 
+function newItem(file: File, folderId: string | null, archive: boolean): UploadItem {
+  return { key: crypto.randomUUID(), file, dir: relativeDir(file), folderId, archive, status: "waiting" };
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : "Upload failed";
+}
+
+/**
+ * Refresh the file list and Activity shortly after a file lands, at most
+ * about once a second, so both fill in live during a big upload.
+ */
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+function refreshSoon(queryClient: QueryClient, workspaceId: string) {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    queryClient.invalidateQueries({ queryKey: ["processing-history", workspaceId] });
+    queryClient.invalidateQueries({ queryKey: ["browse", workspaceId] });
+  }, 800);
+}
+
+/** Upload a failed file again, into the folder it was meant for. */
+export function useRetryUpload(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return async (item: UploadItem) => {
+    const store = useUploadStore.getState();
+    store.setItem(item.key, { status: "uploading", error: undefined });
+    try {
+      if (item.archive) {
+        await importArchive(workspaceId, item.file, item.folderId, "skip", new AbortController().signal);
+        queryClient.invalidateQueries({ queryKey: ["folders", workspaceId] });
+      } else {
+        await uploadOne(workspaceId, item.file, item.folderId, new AbortController().signal);
+      }
+      useUploadStore.getState().removeItem(item.key);
+      refreshSoon(queryClient, workspaceId);
+    } catch (err) {
+      useUploadStore.getState().setItem(item.key, { status: "failed", error: errorText(err) });
+    }
+  };
+}
+
 export function useUploader(workspaceId: string, baseFolderId: string | null) {
   const queryClient = useQueryClient();
 
@@ -151,7 +197,7 @@ export function useUploader(workspaceId: string, baseFolderId: string | null) {
       }
       if (signal.aborted) return { ...summary, cancelled: true };
 
-      // 2. Folders, then files (6 at a time), then archives
+      // 2. Folders, then files (a few at a time), then archives
       store.setPhase("creating-folders");
       const folderIds = await ensureFolders(
         workspaceId,
@@ -160,36 +206,49 @@ export function useUploader(workspaceId: string, baseFolderId: string | null) {
         signal,
       );
       useUploadStore.getState().setPhase("uploading");
-      let next = 0;
-      const worker = async () => {
-        while (next < regular.length && !signal.aborted) {
-          const file = regular[next++];
-          const dir = relativeDir(file);
-          try {
-            await uploadOne(workspaceId, file, dir ? (folderIds.get(dir) ?? baseFolderId) : baseFolderId, signal);
+      const folderOf = (file: File) => {
+        const dir = relativeDir(file);
+        return dir ? (folderIds.get(dir) ?? baseFolderId) : baseFolderId;
+      };
+      const items: UploadItem[] = [
+        ...regular.map((file) => newItem(file, folderOf(file), false)),
+        ...archives.map((file) => newItem(file, baseFolderId, true)),
+      ];
+      useUploadStore.getState().addItems(items);
+
+      const send = async (item: UploadItem) => {
+        const store = useUploadStore.getState();
+        store.setItem(item.key, { status: "uploading" });
+        try {
+          if (item.archive) {
+            const res = await importArchive(workspaceId, item.file, item.folderId, onDuplicate, signal);
+            summary.archives.push(res);
+            summary.duplicatesSkipped += res.duplicates_skipped;
+          } else {
+            await uploadOne(workspaceId, item.file, item.folderId, signal);
             summary.uploaded++;
-            useUploadStore.getState().onFileUploaded();
-          } catch {
-            if (signal.aborted) return;
-            summary.failed++;
-            useUploadStore.getState().onFileFailed();
           }
+          store.removeItem(item.key);
+          store.onFileUploaded();
+          refreshSoon(queryClient, workspaceId);
+        } catch (err) {
+          if (signal.aborted) return;
+          summary.failed++;
+          store.setItem(item.key, { status: "failed", error: errorText(err) });
+          store.onFileFailed();
         }
       };
-      await Promise.all(Array.from({ length: Math.min(6, regular.length) }, worker));
 
-      for (const file of archives) {
+      // Regular files a few at a time, then archives one by one (the server unpacks them).
+      const queue = items.filter((i) => !i.archive);
+      let next = 0;
+      const worker = async () => {
+        while (next < queue.length && !signal.aborted) await send(queue[next++]);
+      };
+      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, queue.length) }, worker));
+      for (const item of items.filter((i) => i.archive)) {
         if (signal.aborted) break;
-        try {
-          const res = await importArchive(workspaceId, file, baseFolderId, onDuplicate, signal);
-          summary.archives.push(res);
-          summary.duplicatesSkipped += res.duplicates_skipped;
-          useUploadStore.getState().onFileUploaded();
-        } catch {
-          if (signal.aborted) break;
-          summary.failed++;
-          useUploadStore.getState().onFileFailed();
-        }
+        await send(item);
       }
       return { ...summary, cancelled: signal.aborted };
     },
@@ -212,6 +271,7 @@ export function useUploader(workspaceId: string, baseFolderId: string | null) {
       toast.error(err instanceof Error ? err.message : "Upload failed");
     },
     onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["processing-history", workspaceId] });
       useUploadStore.getState().reset();
     },
   });

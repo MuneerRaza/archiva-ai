@@ -20,8 +20,7 @@ import { DuplicateDialog } from "@/components/files/duplicate-dialog";
 import { UploadDialog } from "@/components/files/upload-dialog";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useBrowse } from "@/lib/queries/browse";
-import { useBulkDeleteFiles, useDeleteFile, useMoveFiles } from "@/lib/queries/files";
-import { useDeleteFolder } from "@/lib/queries/folders";
+import { useDeleteItems, useMoveFiles } from "@/lib/queries/files";
 import { useWorkspace } from "@/lib/queries/workspaces";
 import { useFileBrowserStore } from "@/stores/file-browser-store";
 
@@ -109,9 +108,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
   const browseQuery = useBrowse(workspaceId, currentFolderId, sortBy, sortDir);
   const { data: workspace } = useWorkspace(workspaceId);
   const ingestion = workspace?.settings?.ingestion;
-  const bulkDelete = useBulkDeleteFiles(workspaceId);
-  const deleteFile = useDeleteFile(workspaceId);
-  const deleteFolder = useDeleteFolder(workspaceId);
+  const deleteItems = useDeleteItems(workspaceId);
   const moveFiles = useMoveFiles(workspaceId);
   const uploader = useUploader(workspaceId, currentFolderId);
   const rawFolders = browseQuery.data?.folders ?? [];
@@ -241,14 +238,12 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
     const folderIds = ids.filter((id) => folderIdSet.has(id));
     const fileIds = ids.filter((id) => !folderIdSet.has(id));
 
-    // Delete folders individually (cascade deletes their contents on backend)
-    for (const fid of folderIds) {
-      deleteFolder.mutate(fid);
-    }
-    // Bulk delete files
-    if (fileIds.length > 0) {
-      bulkDelete.mutate(fileIds);
-    }
+    const only = ids.length === 1 ? (folders.find((f) => f.id === ids[0]) ?? files.find((f) => f.id === ids[0])) : null;
+    deleteItems.mutate({
+      fileIds,
+      folderIds,
+      label: only ? `"${only.name}"` : `${ids.length} items`,
+    });
 
     clearSelection();
     setBulkDeleteOpen(false);
@@ -266,11 +261,13 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
 
   function handleSingleDeleteConfirm() {
     if (!deleteTarget) return;
-    if (deleteTarget.type === "file") {
-      deleteFile.mutate(deleteTarget.id);
-    } else {
-      deleteFolder.mutate(deleteTarget.id);
-    }
+    const isFile = deleteTarget.type === "file";
+    const name = (isFile ? files : folders).find((x) => x.id === deleteTarget.id)?.name;
+    deleteItems.mutate({
+      fileIds: isFile ? [deleteTarget.id] : [],
+      folderIds: isFile ? [] : [deleteTarget.id],
+      label: name ? `"${name}"` : `this ${deleteTarget.type}`,
+    });
     setDeleteTarget(null);
   }
 

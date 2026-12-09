@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useIsMutating, useMutationState } from "@tanstack/react-query";
 import { AlertTriangle, Check, Loader2, Square, Upload, X } from "lucide-react";
 
@@ -18,6 +18,7 @@ type Phase = "uploading" | "processing" | "done" | "hidden";
 
 export function UploadProgress({ workspaceId }: UploadProgressProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const uploadingFiles = useIsMutating({ mutationKey: ["upload-file"] });
   const uploadingFolder = useIsMutating({ mutationKey: ["upload-folder"] });
   const uploading = uploadingFiles + uploadingFolder;
@@ -110,7 +111,8 @@ export function UploadProgress({ workspaceId }: UploadProgressProps) {
     };
   }, []);
 
-  if (phase === "hidden" || dismissed) return null;
+  // Activity shows all of this in full, with its own Stop button.
+  if (phase === "hidden" || dismissed || pathname.endsWith("/activity")) return null;
 
   function handleClick() {
     router.push(`/app/${workspaceId}/activity`);

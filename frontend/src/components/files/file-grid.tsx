@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Folder as FolderIcon } from "lucide-react";
+import { Folder as FolderIcon, Loader2 } from "lucide-react";
 
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { getFileIcon } from "@/lib/file-icons";
 import { FileStatusBadge } from "@/components/files/file-status-badge";
+import { useDeletingIds } from "@/lib/queries/files";
 import { useFileBrowserStore } from "@/stores/file-browser-store";
 import type { FileItem, Folder } from "@/types/models";
 
@@ -39,6 +40,7 @@ export function FileGrid({
   onFolderContextMenu,
   onMoveToFolder,
 }: FileGridProps) {
+  const deleting = useDeletingIds();
   const { selectedIds, selectSingle, toggleSelected, rangeSelect, selectionMode, clipboard, focusedId } =
     useFileBrowserStore();
   const isCheckbox = selectionMode === "checkbox";
@@ -118,6 +120,7 @@ export function FileGrid({
               isFocused && "ring-1 ring-primary/60",
               dropTargetId === folder.id && "border-primary bg-primary/10",
               isCut(folder.id) && "opacity-40",
+              deleting.has(folder.id) && "pointer-events-none opacity-40",
             )}
             draggable
             onDragStart={(e) => handleDragStart(e, folder.id)}
@@ -141,10 +144,11 @@ export function FileGrid({
                 />
               </div>
             )}
-            <FolderIcon
-              className="h-10 w-10 text-blue-400"
-              strokeWidth={1.25}
-            />
+            {deleting.has(folder.id) ? (
+              <Loader2 className="h-10 w-10 animate-spin text-muted-foreground" strokeWidth={1.25} />
+            ) : (
+              <FolderIcon className="h-10 w-10 text-blue-400" strokeWidth={1.25} />
+            )}
             <span data-name className="line-clamp-3 break-all text-[12px] font-medium leading-tight">
               {folder.name}
             </span>
@@ -168,6 +172,7 @@ export function FileGrid({
                 : "border-transparent hover:border-[var(--overlay-8)] hover:bg-[var(--overlay-3)]",
               isFocused && "ring-1 ring-primary/60",
               isCut(file.id) && "opacity-40",
+              deleting.has(file.id) && "pointer-events-none opacity-40",
             )}
             draggable
             onDragStart={(e) => handleDragStart(e, file.id)}
@@ -191,10 +196,11 @@ export function FileGrid({
             <div className="absolute right-2 top-2">
               <FileStatusBadge status={file.status} compact />
             </div>
-            <Icon
-              className={cn("h-10 w-10", color)}
-              strokeWidth={1.25}
-            />
+            {deleting.has(file.id) ? (
+              <Loader2 className="h-10 w-10 animate-spin text-muted-foreground" strokeWidth={1.25} />
+            ) : (
+              <Icon className={cn("h-10 w-10", color)} strokeWidth={1.25} />
+            )}
             <div className="w-full min-w-0">
               <p data-name className="line-clamp-3 break-all text-[12px] font-medium leading-tight">
                 {file.name}

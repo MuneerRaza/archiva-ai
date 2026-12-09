@@ -1,6 +1,7 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api, resolveFileUrl } from "@/lib/api";
@@ -40,41 +41,59 @@ export function useUpdateFile(workspaceId: string) {
   });
 }
 
-export function useDeleteFile(workspaceId: string) {
+const DELETE_KEY = ["delete-items"];
+
+export interface DeleteItems {
+  fileIds: string[];
+  folderIds: string[];
+  /** For the toast, e.g. "report.pdf" or "3 items". */
+  label: string;
+}
+
+/**
+ * Delete files and folders together, with feedback the whole time: a
+ * "Deleting…" toast that turns into the result, and rows marked through
+ * useDeletingIds until the refreshed list no longer has them.
+ */
+export function useDeleteItems(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (fileId: string) =>
-      api.delete(`/workspaces/${workspaceId}/files/${fileId}`),
-    onSuccess: () => {
-      toast.success("File deleted");
-      queryClient.invalidateQueries({
-        queryKey: ["browse", workspaceId],
-      });
+    mutationKey: DELETE_KEY,
+    mutationFn: async ({ fileIds, folderIds }: DeleteItems) => {
+      await Promise.all([
+        fileIds.length
+          ? api.delete(`/workspaces/${workspaceId}/files`, { file_ids: fileIds })
+          : null,
+        ...folderIds.map((id) => api.delete(`/workspaces/${workspaceId}/folders/${id}`)),
+      ]);
     },
-    onError: () => {
-      toast.error("Failed to delete file");
+    onMutate: ({ label }) => ({ toastId: toast.loading(`Deleting ${label}…`) }),
+    onSuccess: async (_data, { label }, ctx) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["browse", workspaceId] }),
+        queryClient.invalidateQueries({ queryKey: ["folders", workspaceId] }),
+      ]);
+      queryClient.invalidateQueries({ queryKey: ["processing-history", workspaceId] });
+      toast.success(`Deleted ${label}`, { id: ctx?.toastId });
+    },
+    onError: (_err, { label }, ctx) => {
+      // Some items may be gone even if one request failed.
+      queryClient.invalidateQueries({ queryKey: ["browse", workspaceId] });
+      toast.error(`Couldn't delete ${label}`, { id: ctx?.toastId });
     },
   });
 }
 
-export function useBulkDeleteFiles(workspaceId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (fileIds: string[]) =>
-      api.delete<DataResponse<{ deleted: number }>>(
-        `/workspaces/${workspaceId}/files`,
-        { file_ids: fileIds },
-      ),
-    onSuccess: (_data, fileIds) => {
-      toast.success(`Deleted ${fileIds.length} file(s)`);
-      queryClient.invalidateQueries({
-        queryKey: ["browse", workspaceId],
-      });
-    },
-    onError: () => {
-      toast.error("Failed to delete files");
-    },
+/** Ids of files and folders being deleted right now. */
+export function useDeletingIds(): Set<string> {
+  const pending = useMutationState({
+    filters: { mutationKey: DELETE_KEY, status: "pending" },
+    select: (m) => m.state.variables as DeleteItems | undefined,
   });
+  return useMemo(
+    () => new Set(pending.flatMap((v) => (v ? [...v.fileIds, ...v.folderIds] : []))),
+    [pending],
+  );
 }
 
 export function useMoveFiles(workspaceId: string) {

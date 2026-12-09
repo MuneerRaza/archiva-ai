@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Folder as FolderIcon } from "lucide-react";
+import { Folder as FolderIcon, Loader2 } from "lucide-react";
 
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { getFileIcon } from "@/lib/file-icons";
 import { FileStatusBadge } from "@/components/files/file-status-badge";
+import { useDeletingIds } from "@/lib/queries/files";
 import { useFileBrowserStore } from "@/stores/file-browser-store";
 import type { FileItem, Folder } from "@/types/models";
 
@@ -56,6 +57,7 @@ export function FileTable({
   onFolderContextMenu,
   onMoveToFolder,
 }: FileTableProps) {
+  const deleting = useDeletingIds();
   const {
     selectedIds,
     selectSingle,
@@ -175,6 +177,7 @@ export function FileTable({
                 isFocused && "ring-1 ring-inset ring-primary/60",
                 dropTargetId === folder.id && "bg-primary/10",
                 isCut(folder.id) && "opacity-40",
+                deleting.has(folder.id) && "pointer-events-none opacity-40",
               )}
               draggable
               onDragStart={(e) => handleDragStart(e, folder.id)}
@@ -196,10 +199,11 @@ export function FileTable({
               )}
               <TableCell className={cn(!isCheckbox && "pl-5")}>
                 <div className="flex items-center gap-2 text-[13px]">
-                  <FolderIcon
-                    className="h-4 w-4 text-blue-400"
-                    strokeWidth={1.75}
-                  />
+                  {deleting.has(folder.id) ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                  ) : (
+                    <FolderIcon className="h-4 w-4 text-blue-400" strokeWidth={1.75} />
+                  )}
                   <span data-name className="font-medium break-all line-clamp-2">{folder.name}</span>
                 </div>
               </TableCell>
@@ -226,6 +230,7 @@ export function FileTable({
                 isSelected && "bg-primary/5",
                 isFocused && "ring-1 ring-inset ring-primary/60",
                 isCut(file.id) && "opacity-40",
+                deleting.has(file.id) && "pointer-events-none opacity-40",
               )}
               draggable
               onDragStart={(e) => handleDragStart(e, file.id)}
@@ -245,6 +250,7 @@ export function FileTable({
               <TableCell className={cn(!isCheckbox && "pl-5")}>
                 <div className="flex items-center gap-2 text-[13px]">
                   {(() => {
+                    if (deleting.has(file.id)) return <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />;
                     const { icon: Icon, color } = getFileIcon(file.mime_type);
                     return <Icon className={cn("h-4 w-4", color)} strokeWidth={1.75} />;
                   })()}

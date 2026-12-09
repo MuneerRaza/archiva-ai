@@ -3,15 +3,16 @@
 /**
  * Activity: what processing is doing, one row per file (its latest run).
  *
- * Needs attention (failed, with a plain reason and Retry) first, then what's
- * running and queued, then finished files, newest first. Polls while anything
- * is active, and slowly otherwise so new uploads always appear.
+ * Top to bottom: files still uploading, files being processed, the queue
+ * (next in line first), failures (with a plain reason and Retry), then
+ * finished files, newest first. Refreshes as each upload lands and every few
+ * seconds while anything is active.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCw, Search, SlidersHorizontal } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCw, Search, SlidersHorizontal, Upload, X } from "lucide-react";
 
 import { explainError } from "@/components/files/file-status-badge";
 import { ReprocessDialog } from "@/components/files/reprocess-dialog";
@@ -19,9 +20,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getFileIcon } from "@/lib/file-icons";
+import { useRetryUpload } from "@/hooks/use-uploader";
 import { useProcessingHistory, useReprocess } from "@/lib/queries/processing";
 import { cn } from "@/lib/utils";
-import { useUploadStore } from "@/stores/upload-store";
+import { type UploadItem, useUploadStore } from "@/stores/upload-store";
 import type { ProcessingJob } from "@/types/models";
 
 type Filter = "all" | "failed" | "active" | "done";
@@ -34,9 +36,9 @@ const TYPE_LABELS: Record<TypeFilter, string> = {
   image: "Images", audio: "Audio", video: "Video", other: "Other",
 };
 
-function fileType(job: ProcessingJob): Exclude<TypeFilter, "all"> {
-  const mime = job.file_mime_type ?? "";
-  const name = (job.file_name ?? "").toLowerCase();
+function fileType(mimeType: string | null | undefined, fileName: string | null | undefined): Exclude<TypeFilter, "all"> {
+  const mime = mimeType ?? "";
+  const name = (fileName ?? "").toLowerCase();
   if (mime === "application/pdf") return "pdf";
   if (mime.includes("word") || /\.docx?$/.test(name)) return "word";
   if (mime.includes("sheet") || mime.includes("excel") || /\.(xlsx?|csv)$/.test(name)) return "sheet";
@@ -57,8 +59,34 @@ function dayLabel(dateStr: string): string {
   return d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 }
 
-const STATUS_ORDER = { failed: 0, active: 1, done: 2 } as const;
-const STATUS_TITLES = { failed: "Needs attention", active: "In progress", done: "Done" } as const;
+type Status = "running" | "queued" | "failed" | "done";
+const STATUS_RANK: Record<Status, number> = { running: 0, queued: 1, failed: 2, done: 3 };
+const STATUS_TITLES: Record<Status, string> = {
+  running: "Processing",
+  queued: "Queued",
+  failed: "Needs attention",
+  done: "Done",
+};
+
+function statusOf(job: ProcessingJob): Status {
+  if (job.status === "running") return "running";
+  if (job.status === "queued") return "queued";
+  return job.status === "failed" ? "failed" : "done";
+}
+
+const time = (d: string | null | undefined) => (d ? new Date(d).getTime() : 0);
+
+/** Processing first, then the queue in the order it runs, then the rest newest first. */
+function compareJobs(a: ProcessingJob, b: ProcessingJob): number {
+  const sa = statusOf(a);
+  const sb = statusOf(b);
+  if (sa !== sb) return STATUS_RANK[sa] - STATUS_RANK[sb];
+  if (sa === "running") return time(a.started_at) - time(b.started_at);
+  if (sa === "queued") return time(a.created_at) - time(b.created_at);
+  return time(b.completed_at ?? b.created_at) - time(a.completed_at ?? a.created_at);
+}
+
+const MAX_UPLOAD_ROWS = 100;
 
 const STEP_LABELS: Record<string, string> = {
   extraction: "Text",
@@ -86,16 +114,30 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
   const [timeFilter, setTimeFilter] = useState<TimeFilter>("any");
   const [reprocess, setReprocess] = useState<ProcessingJob | null>(null);
 
+  const uploadItems = useUploadStore((s) => s.items);
+  const uploadPhase = useUploadStore((s) => s.folderPhase);
   const uploadTotal = useUploadStore((s) => s.total);
   const uploadDone = useUploadStore((s) => s.done);
-  const uploadPhase = useUploadStore((s) => s.folderPhase);
   const uploading = uploadPhase !== "idle" && uploadPhase !== "done";
 
   const counts = useMemo(() => {
     const c = { failed: 0, active: 0, done: 0 };
     for (const j of jobs) c[bucket(j)]++;
+    for (const u of uploadItems) c[u.status === "failed" ? "failed" : "active"]++;
     return c;
-  }, [jobs]);
+  }, [jobs, uploadItems]);
+  const allCount = jobs.length + uploadItems.length;
+
+  const visibleUploads = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return uploadItems.filter(
+      (u) =>
+        (filter === "all" || (filter === "failed") === (u.status === "failed")) &&
+        filter !== "done" &&
+        (typeFilter === "all" || fileType(u.file.type, u.file.name) === typeFilter) &&
+        (!q || `${u.dir}/${u.file.name}`.toLowerCase().includes(q)),
+    );
+  }, [uploadItems, filter, query, typeFilter]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -104,20 +146,20 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
     return jobs.filter(
       (j) =>
         (filter === "all" || bucket(j) === filter) &&
-        (typeFilter === "all" || fileType(j) === typeFilter) &&
+        (typeFilter === "all" || fileType(j.file_mime_type, j.file_name) === typeFilter) &&
         new Date(j.created_at).getTime() >= since &&
         (!q || `${j.folder_path ?? ""}/${j.file_name ?? ""}`.toLowerCase().includes(q)),
-    );
+    ).sort(compareJobs);
   }, [jobs, filter, query, typeFilter, timeFilter, now]);
 
-  // Groups in display order; rows inside stay newest first.
+  // Groups in display order; rows inside keep the compareJobs order.
   const groups = useMemo(() => {
     if (groupBy === "none") return [{ key: "all", title: "", rows: visible }];
     const keyOf = (j: ProcessingJob): [string, string, string | number] => {
       switch (groupBy) {
         case "status": {
-          const b = bucket(j);
-          return [b, STATUS_TITLES[b], STATUS_ORDER[b]];
+          const st = statusOf(j);
+          return [st, STATUS_TITLES[st], STATUS_RANK[st]];
         }
         case "folder":
           return [j.folder_path ?? "/", j.folder_path || "Home", (j.folder_path ?? "").toLowerCase()];
@@ -126,7 +168,7 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
           return [label, label, -new Date(new Date(j.created_at).toDateString()).getTime()];
         }
         case "type": {
-          const t = fileType(j);
+          const t = fileType(j.file_mime_type, j.file_name);
           return [t, TYPE_LABELS[t], TYPE_LABELS[t]];
         }
       }
@@ -149,7 +191,7 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--overlay-6)] px-4">
         <h1 className="text-[14px] font-semibold">Activity</h1>
-        <span className="text-[12px] text-muted-foreground">{jobs.length} files</span>
+        <span className="text-[12px] text-muted-foreground">{allCount} files</span>
         <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={() => refetch()} aria-label="Refresh">
           <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
         </Button>
@@ -158,7 +200,7 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--overlay-6)] px-4 py-2.5">
         {(
           [
-            ["all", "All", jobs.length],
+            ["all", "All", allCount],
             ["failed", "Needs attention", counts.failed],
             ["active", "In progress", counts.active],
             ["done", "Done", counts.done],
@@ -220,20 +262,26 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {uploading && (
-          <div className="flex items-center gap-2 border-b border-[var(--overlay-6)] bg-primary/5 px-4 py-2 text-[12px]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-            Uploading {uploadDone} of {uploadTotal} files. They appear here as they arrive.
-          </div>
+        {(uploading || visibleUploads.length > 0) && filter !== "done" && (
+          <UploadSection
+            items={visibleUploads}
+            uploading={uploading}
+            phase={uploadPhase}
+            done={uploadDone}
+            total={uploadTotal}
+            workspaceId={workspaceId}
+          />
         )}
 
         {isLoading ? (
           <p className="p-6 text-[13px] text-muted-foreground">Loading…</p>
         ) : visible.length === 0 ? (
+          visibleUploads.length > 0 || uploading ? null : (
           <div className="flex flex-col items-center gap-2 p-12 text-center text-[13px] text-muted-foreground">
             <CheckCircle2 className="h-6 w-6" />
             {jobs.length === 0 ? "Nothing processed yet. Upload files and their progress shows here." : "Nothing matches."}
           </div>
+          )
         ) : (
           groups.map(({ key, title, rows }) => {
             return (
@@ -273,6 +321,110 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
       )}
     </div>
   );
+}
+
+function UploadSection({
+  items,
+  uploading,
+  phase,
+  done,
+  total,
+  workspaceId,
+}: {
+  items: UploadItem[];
+  uploading: boolean;
+  phase: string;
+  done: number;
+  total: number;
+  workspaceId: string;
+}) {
+  const cancel = useUploadStore((s) => s.cancelFolderUpload);
+  const failed = items.filter((i) => i.status === "failed").length;
+  const shown = items.slice(0, MAX_UPLOAD_ROWS);
+  const title = uploading
+    ? phase === "checking"
+      ? "Checking for duplicates"
+      : phase === "creating-folders"
+        ? "Creating folders"
+        : `Uploading ${done} of ${total}`
+    : "Uploads that failed";
+
+  return (
+    <section>
+      <h2 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--overlay-6)] bg-background/95 px-4 py-2 text-[12px] font-medium text-muted-foreground backdrop-blur">
+        {uploading && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
+        {title}
+        {failed > 0 && uploading && <span className="text-red-400">{failed} failed</span>}
+        {uploading && (
+          <Button variant="ghost" size="sm" className="ml-auto h-6 text-[12px]" onClick={cancel}>
+            Stop upload
+          </Button>
+        )}
+      </h2>
+      <ul>
+        {shown.map((item) => (
+          <UploadRow key={item.key} item={item} workspaceId={workspaceId} />
+        ))}
+      </ul>
+      {items.length > shown.length && (
+        <p className="border-b border-[var(--overlay-4)] px-4 py-2 text-[12px] text-muted-foreground">
+          and {items.length - shown.length} more waiting
+        </p>
+      )}
+    </section>
+  );
+}
+
+function UploadRow({ item, workspaceId }: { item: UploadItem; workspaceId: string }) {
+  const retry = useRetryUpload(workspaceId);
+  const remove = useUploadStore((s) => s.removeItem);
+  const icon = item.file.type ? getFileIcon(item.file.type) : null;
+  const Icon = icon?.icon ?? Upload;
+
+  return (
+    <li className="group grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-[var(--overlay-4)] px-4 py-2.5">
+      <Icon className={cn("h-4 w-4", icon?.color ?? "text-muted-foreground")} />
+      <div className="min-w-0">
+        <p className="truncate text-[13px] font-medium" title={item.file.name}>{item.file.name}</p>
+        <p className="truncate text-[12px] text-muted-foreground">
+          {item.dir ? `${item.dir} · ` : ""}{formatSize(item.file.size)}
+        </p>
+        {item.status === "failed" && (
+          <p className="mt-0.5 text-[12px] text-red-400" title={item.error}>
+            <AlertCircle className="mr-1 inline h-3 w-3 align-[-2px]" />
+            Upload failed{item.error ? `: ${item.error}` : ""}
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+        {item.status === "uploading" && (
+          <span className="flex items-center gap-1.5">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+            Uploading
+          </span>
+        )}
+        {item.status === "waiting" && <span>Waiting</span>}
+        {item.status === "failed" && (
+          <>
+            <Button size="sm" variant="outline" className="h-7" onClick={() => retry(item)}>
+              <RotateCw className="mr-1 h-3.5 w-3.5" />
+              Retry
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => remove(item.key)} aria-label="Dismiss">
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
 function JobRow({
