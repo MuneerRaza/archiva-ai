@@ -11,10 +11,11 @@
  * 3. other files: create their folders, then upload 4 at a time
  */
 
-import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/lib/api";
+import { refreshSoon } from "@/lib/refresh-soon";
 import { type UploadItem, useUploadStore } from "@/stores/upload-store";
 import type { DataResponse, FileItem, Folder } from "@/types/models";
 
@@ -118,20 +119,6 @@ function errorText(err: unknown): string {
   return err instanceof Error && err.message ? err.message : "Upload failed";
 }
 
-/**
- * Refresh the file list and Activity shortly after a file lands, at most
- * about once a second, so both fill in live during a big upload.
- */
-let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-function refreshSoon(queryClient: QueryClient, workspaceId: string) {
-  if (refreshTimer) return;
-  refreshTimer = setTimeout(() => {
-    refreshTimer = null;
-    queryClient.invalidateQueries({ queryKey: ["processing-history", workspaceId] });
-    queryClient.invalidateQueries({ queryKey: ["browse", workspaceId] });
-  }, 800);
-}
-
 /** Upload a failed file again, into the folder it was meant for. */
 export function useRetryUpload(workspaceId: string) {
   const queryClient = useQueryClient();
@@ -146,7 +133,7 @@ export function useRetryUpload(workspaceId: string) {
         await uploadOne(workspaceId, item.file, item.folderId, new AbortController().signal);
       }
       useUploadStore.getState().removeItem(item.key);
-      refreshSoon(queryClient, workspaceId);
+      refreshSoon(queryClient, [["processing-history", workspaceId], ["browse", workspaceId]]);
     } catch (err) {
       useUploadStore.getState().setItem(item.key, { status: "failed", error: errorText(err) });
     }
@@ -230,7 +217,7 @@ export function useUploader(workspaceId: string, baseFolderId: string | null) {
           }
           store.removeItem(item.key);
           store.onFileUploaded();
-          refreshSoon(queryClient, workspaceId);
+          refreshSoon(queryClient, [["processing-history", workspaceId], ["browse", workspaceId]]);
         } catch (err) {
           if (signal.aborted) return;
           summary.failed++;

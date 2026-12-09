@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { refreshSoon } from "@/lib/refresh-soon";
 import { createClient } from "@/lib/supabase/client";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL?.trim() ?? "";
@@ -54,17 +55,12 @@ export function useProcessingEvents(workspaceId: string) {
               eventType === "processing_completed" ||
               eventType === "processing_failed"
             ) {
-              queryClient.invalidateQueries({ queryKey: ["browse", workspaceId] });
-              queryClient.invalidateQueries({ queryKey: ["processing-history", workspaceId] });
-              queryClient.invalidateQueries({
-                predicate: (query) => {
-                  const key = query.queryKey;
-                  return (
-                    (key[0] === "file-detail" && key[1] === workspaceId) ||
-                    (key[0] === "processing" && key[1] === workspaceId)
-                  );
-                },
-              });
+              refreshSoon(queryClient, [
+                ["browse", workspaceId],
+                ["processing-history", workspaceId],
+                ["file-detail", workspaceId],
+                ["processing", workspaceId],
+              ]);
             }
           }
         }
