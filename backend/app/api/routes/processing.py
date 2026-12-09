@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.deps import DbConn, VerifiedWorkspaceId
-from app.exceptions import ConflictError, NotFoundError, ValidationError
+from app.exceptions import NotFoundError, ValidationError
 from app.models.processing import ProcessingJobResponse
 from app.models.responses import DataResponse, ListResponse, Pagination
 from app.repositories.processing import ProcessingRepository
@@ -39,16 +39,14 @@ async def generate_summary(
     file_id: uuid.UUID,
     conn: DbConn,
 ) -> DataResponse[SummaryResponse]:
-    """Make (or remake) a file's summary now: the "On demand" summary mode."""
-    from app.models.workspace import SummaryMode, WorkspaceSettingsModel
+    """Make (or remake) a file's summary now (used when summarize-on-upload is off)."""
+    from app.models.workspace import WorkspaceSettingsModel
     from app.repositories.ai_model import AIModelRepository
     from app.services.ai.models import model_from_row
     from app.services.processing import llm_steps
 
     raw = await conn.fetchval("SELECT settings FROM workspaces WHERE id = $1", workspace_id)
     ingestion = WorkspaceSettingsModel.model_validate(json.loads(raw) if isinstance(raw, str) else raw or {}).ingestion
-    if ingestion.summary_mode == SummaryMode.OFF:
-        raise ConflictError("Summaries are turned off for this workspace")
     if not ingestion.summary_model_id:
         raise ValidationError("Set a summary model in Settings > Ingestion first")
 

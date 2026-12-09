@@ -142,10 +142,10 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
 
   const hasSummary = !!content?.summary;
   const { data: workspace } = useWorkspace(file.workspace_id);
-  const summaryMode = workspace?.settings?.ingestion?.summary_mode ?? "on_demand";
-  // The Summary tab shows for any file with text unless summaries are off;
-  // "On demand" writes the summary the first time the tab is opened.
-  const canSummarize = summaryMode !== "off" && !!content?.raw_text?.trim();
+  // With "Summarize on upload" off, the summary is written the first time
+  // the Summary tab is opened.
+  const summarizeOnUpload = workspace?.settings?.ingestion?.summarize_on_upload ?? false;
+  const canSummarize = !!content?.raw_text?.trim();
   const hasStructure = !!content?.structure;
   const hasOverview = !!content?.overview;
   const isAudioVideo = file.mime_type.startsWith("audio/") || file.mime_type.startsWith("video/");
@@ -318,7 +318,7 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
               workspaceId={file.workspace_id}
               fileId={file.id}
               summary={content?.summary ?? null}
-              autoGenerate={summaryMode === "on_demand" && resolvedTab === "summary"}
+              autoGenerate={!summarizeOnUpload && resolvedTab === "summary"}
               onDelete={() => clearArtifacts.mutate(["summary"])}
               deleting={clearArtifacts.isPending}
             />

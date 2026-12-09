@@ -25,7 +25,6 @@ from app.models.processing import ProcessingStatus, ProcessingStep
 from app.models.workspace import (
     FileCategory,
     IngestionSettings,
-    SummaryMode,
     WorkspaceSettingsModel,
 )
 from app.repositories.ai_model import AIModelRepository
@@ -196,8 +195,7 @@ class ProcessingPipeline:
             want_ocr=category == FileCategory.DOCUMENT and ingestion.document.ocr,
             want_transcription=category in _AUDIO_VIDEO_CATEGORIES and getattr(cat_settings, "transcription", False),
             want_description=category == FileCategory.IMAGE and getattr(cat_settings, "description", False),
-            want_summary=ingestion.summary_mode == SummaryMode.ON_UPLOAD
-            and getattr(cat_settings, "summary", False),
+            want_summary=ingestion.summarize_on_upload and getattr(cat_settings, "summary", False),
             want_structure=want_structure,
             want_overview=ingestion.generate_overview,
         )

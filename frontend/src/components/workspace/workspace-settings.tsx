@@ -94,7 +94,7 @@ const LANGUAGES = [
 const DEFAULT_SETTINGS: WorkspaceSettingsType = {
   ingestion: {
     auto_ingest: true,
-    summary_mode: "on_demand",
+    summarize_on_upload: false,
     summary_model_id: null,
     overview_model_id: null,
     vision_model_id: null,
@@ -1006,32 +1006,17 @@ function IngestionSection({
             Configure summary length and custom instructions.
           </p>
         </div>
-        <div className="space-y-2">
-          <Label className="text-[13px]">Summaries</Label>
-          <div className="grid grid-cols-3 gap-2">
-            {([
-              { value: "off", label: "Off", desc: "Never write summaries" },
-              { value: "on_upload", label: "On upload", desc: "For every file as it's processed" },
-              { value: "on_demand", label: "On demand", desc: "When you open a file's Summary tab" },
-            ] as const).map((opt) => (
-              <button
-                key={opt.value}
-                onClick={() => updateIngestion({ summary_mode: opt.value })}
-                className={cn(
-                  "rounded-lg border px-3 py-2 text-left transition-colors",
-                  ingestion.summary_mode === opt.value
-                    ? "border-primary/50 bg-primary/5"
-                    : "border-[var(--overlay-8)] hover:border-[var(--overlay-15)]",
-                )}
-              >
-                <p className="text-[12px] font-medium">{opt.label}</p>
-                <p className="text-[11px] text-muted-foreground">{opt.desc}</p>
-              </button>
-            ))}
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <Label className="text-[13px]">Summarize on upload</Label>
+            <p className="text-[11px] text-muted-foreground">
+              On: every file is summarized as it&apos;s processed. Off: a summary is written when you open a file&apos;s Summary tab, so no AI calls go to files nobody reads.
+            </p>
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            On demand saves AI calls: summaries are only written for files someone reads.
-          </p>
+          <Switch
+            checked={ingestion.summarize_on_upload}
+            onCheckedChange={(v) => updateIngestion({ summarize_on_upload: v })}
+          />
         </div>
         <div className="space-y-2">
           <Label className="text-[13px]">Summary length</Label>
@@ -1108,8 +1093,8 @@ function IngestionSection({
               onCheckedChange={(v) =>
                 updateIngestion({ document: { ...ingestion.document, summary: v } })
               }
-              disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
-              disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
+              disabled={!hasSummaryModel || !ingestion.summarize_on_upload}
+              disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summarize on upload is on"}
             />
             <SettingSwitch
               label="Structure extraction"
@@ -1156,8 +1141,8 @@ function IngestionSection({
             onCheckedChange={(v) =>
               updateIngestion({ text: { ...ingestion.text, summary: v } })
             }
-            disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
-            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
+            disabled={!hasSummaryModel || !ingestion.summarize_on_upload}
+            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summarize on upload is on"}
           />
         </CategoryCard>
 
@@ -1177,8 +1162,8 @@ function IngestionSection({
             onCheckedChange={(v) =>
               updateIngestion({ spreadsheet: { ...ingestion.spreadsheet, summary: v } })
             }
-            disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
-            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
+            disabled={!hasSummaryModel || !ingestion.summarize_on_upload}
+            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summarize on upload is on"}
           />
           <CategoryHint>Table extraction is always enabled for spreadsheets.</CategoryHint>
         </CategoryCard>
@@ -1231,8 +1216,8 @@ function IngestionSection({
               onCheckedChange={(v) =>
                 updateIngestion({ audio: { ...ingestion.audio, summary: v } })
               }
-              disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
-              disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
+              disabled={!hasSummaryModel || !ingestion.summarize_on_upload}
+              disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summarize on upload is on"}
             />
           </div>
         </CategoryCard>
@@ -1275,8 +1260,8 @@ function IngestionSection({
             onCheckedChange={(v) =>
               updateIngestion({ video: { ...ingestion.video, summary: v } })
             }
-            disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
-            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
+            disabled={!hasSummaryModel || !ingestion.summarize_on_upload}
+            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summarize on upload is on"}
           />
         </CategoryCard>
       </div>

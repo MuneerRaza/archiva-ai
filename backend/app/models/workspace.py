@@ -79,17 +79,11 @@ class VideoSettings(BaseModel):
 # Top-level settings — model_id references into ai_models table
 # ---------------------------------------------------------------------------
 
-class SummaryMode(StrEnum):
-    OFF = "off"
-    ON_UPLOAD = "on_upload"
-    # Made when someone opens the file's Summary tab: no AI calls for files
-    # nobody reads, which matters most on free-tier quotas.
-    ON_DEMAND = "on_demand"
-
-
 class IngestionSettings(BaseModel):
     auto_ingest: bool = True
-    summary_mode: SummaryMode = SummaryMode.ON_DEMAND
+    # On: write summaries as files are processed. Off: write one when someone
+    # opens the file's Summary tab, so no AI calls go to files nobody reads.
+    summarize_on_upload: bool = False
     summary_model_id: str | None = None
     overview_model_id: str | None = None
     vision_model_id: str | None = None
@@ -112,6 +106,9 @@ class IngestionSettings(BaseModel):
         if isinstance(data, dict):
             data.pop("processing_llm", None)
             data.pop("reprocess_on_update", None)  # removed: nothing ever used it
+            mode = data.pop("summary_mode", None)  # replaced by summarize_on_upload
+            if mode is not None and "summarize_on_upload" not in data:
+                data["summarize_on_upload"] = mode == "on_upload"
         return data
 
 
