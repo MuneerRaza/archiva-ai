@@ -64,6 +64,7 @@ from app.repositories.ai_model import AIModelRepository
 from app.services.agent.context import STABLE_INSTRUCTIONS, build_dynamic_context
 from app.services.agent.memory import ContextManager
 from app.services.agent.tools import ALL_TOOLS, AgentDeps
+from app.services.ai.bridge import offline_reason
 from app.services.ai.models import context_window, model_from_row, thinking_settings
 
 logger = get_logger(__name__)
@@ -328,6 +329,8 @@ def _snapshot(conversation: Conversation) -> str:
 
 
 def _friendly_error(exc: Exception, provider: str) -> str:
+    if reason := offline_reason(exc):
+        return reason
     if isinstance(exc, ModelAuthenticationError):
         return "The AI provider rejected the API key. Check it in Settings > AI Models."
     if isinstance(exc, ModelConnectionError):

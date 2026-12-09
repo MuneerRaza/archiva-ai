@@ -26,6 +26,13 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/ai-models", tags=["ai-models"])
 
 
+async def _guard_url(provider: AIModelProvider | None, base_url: str | None) -> None:
+    """The server never calls a local model (the user's browser does), so only
+    other providers need the private-address check."""
+    if provider != AIModelProvider.LOCAL:
+        await check_model_base_url(base_url)
+
+
 async def _get_org_id(conn: DbConn, user: CurrentUser) -> uuid.UUID:
     repo = WorkspaceRepository(conn)
     org_id = await repo.get_org_id_for_user(user.id)
@@ -61,7 +68,7 @@ async def create_ai_model(
     user: CurrentUser,
 ) -> DataResponse[AIModelResponse]:
     org_id = await _get_org_id(conn, user)
-    await check_model_base_url(body.base_url)
+    await _guard_url(body.provider, body.base_url)
     repo = AIModelRepository(conn)
     row = await repo.create(
         org_id=org_id,
@@ -85,8 +92,12 @@ async def update_ai_model(
     user: CurrentUser,
 ) -> DataResponse[AIModelResponse]:
     org_id = await _get_org_id(conn, user)
-    await check_model_base_url(body.base_url)
     repo = AIModelRepository(conn)
+    provider = body.provider
+    if provider is None:
+        existing = await repo.get_by_id(model_id)
+        provider = AIModelProvider(existing["provider"]) if existing else None
+    await _guard_url(provider, body.base_url)
 
     row = await repo.update(
         model_id=model_id,
@@ -160,7 +171,7 @@ async def test_ai_model(
     user: CurrentUser,
 ) -> DataResponse[AIModelTestResult]:
     org_id = await _get_org_id(conn, user)  # only org members may make the server call out
-    await check_model_base_url(body.base_url)
+    await _guard_url(body.provider, body.base_url)
 
     api_key = body.api_key or ""
     if not api_key and body.model_id:
@@ -175,12 +186,14 @@ async def test_ai_model(
         )
         return DataResponse(data=AIModelTestResult(success=success, error=None if success else message))
 
-    success, message = await test_model(body.provider, body.model, body.base_url or "", api_key)
+    success, message = await test_model(
+        body.provider, body.model, body.base_url or "", api_key, org_id=org_id,
+    )
     capabilities: list[str] = []
     if success:
         try:
             capabilities = await detect_capabilities(
-                body.provider, body.model, body.base_url or "", api_key,
+                body.provider, body.model, body.base_url or "", api_key, org_id=org_id,
             )
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("capability_detection_failed", error=str(exc))
@@ -204,12 +217,13 @@ async def refresh_capabilities(
     existing = await repo.get_by_id(model_id)
     if not existing or existing["org_id"] != org_id:
         raise NotFoundError("AI model", str(model_id))
-    await check_model_base_url(existing["base_url"])
+    provider = AIModelProvider(existing["provider"])
+    await _guard_url(provider, existing["base_url"])
 
     try:
         caps = await detect_capabilities(
-            AIModelProvider(existing["provider"]), existing["model"], existing["base_url"] or "",
-            existing["api_key"] or "",
+            provider, existing["model"], existing["base_url"] or "",
+            existing["api_key"] or "", org_id=org_id,
         )
     except (httpx.ConnectError, httpx.TimeoutException) as exc:
         logger.warning("refresh_capabilities_failed", model_id=str(model_id), error=str(exc))

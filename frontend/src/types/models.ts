@@ -105,7 +105,7 @@ export interface IngestionSettings {
   video: VideoSettings;
 }
 
-export type LLMProvider = "ollama" | "vllm" | "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+export type LLMProvider = "local" | "ollama" | "vllm" | "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
 
 export type ThinkingMode = "none" | "toggle" | "budget" | "always_budget";
 

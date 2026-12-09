@@ -13,6 +13,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/logo";
 import { WorkspaceSwitcher } from "@/components/workspace/workspace-switcher";
+import { LocalModelStatus } from "./local-model-status";
 import { useUIStore } from "@/stores/ui-store";
 
 interface NavItem {
@@ -106,6 +107,7 @@ export function Sidebar({ workspaceId }: SidebarProps) {
 
       {/* Bottom */}
       <div className="border-t border-[var(--overlay-6)] px-2 py-2">
+        <LocalModelStatus collapsed={sidebarCollapsed} />
         <Link
           href={`${basePath}/settings`}
           title={sidebarCollapsed ? "Settings" : undefined}

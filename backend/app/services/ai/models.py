@@ -15,6 +15,7 @@ corrected from the capabilities stored on the row, which come from Ollama's
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Any
 
 import httpx
@@ -37,6 +38,7 @@ _OPEN_PROVIDERS = {
     AIModelProvider.VLLM,
     AIModelProvider.GROQ,
     AIModelProvider.OPENROUTER,
+    AIModelProvider.LOCAL,
 }
 _GROQ_URL = "https://api.groq.com/openai/v1"
 
@@ -89,8 +91,22 @@ async def detect_capabilities(
     model_name: str,
     base_url: str = "",
     api_key: str = "",
+    org_id: uuid.UUID | None = None,
 ) -> list[str]:
     """Capabilities for a model, for storing on its ai_models row."""
+    if provider == AIModelProvider.LOCAL and org_id:
+        # Ollama answers /api/show through the bridge; LM Studio and
+        # llama-server don't have it, so name rules are the fallback.
+        from app.services.ai.bridge import bridge_client
+
+        try:
+            return await _ollama_capabilities(
+                model_name,
+                base_url or "http://localhost:11434",
+                client=bridge_client(org_id, _HTTP_TIMEOUT),
+            )
+        except (httpx.HTTPError, ValueError):
+            return name_rule_capabilities(model_name)
     if provider == AIModelProvider.OLLAMA:
         return await _ollama_capabilities(model_name, base_url, api_key)
     if provider == AIModelProvider.OPENROUTER:
@@ -109,13 +125,18 @@ async def detect_capabilities(
     return caps
 
 
-async def _ollama_capabilities(model_name: str, base_url: str, api_key: str = "") -> list[str]:
+async def _ollama_capabilities(
+    model_name: str, base_url: str, api_key: str = "", client: httpx.AsyncClient | None = None,
+) -> list[str]:
     base = (base_url or app_settings.llm.ollama_base_url).rstrip("/").removesuffix("/v1")
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}  # Ollama Cloud
-    async with httpx.AsyncClient(timeout=10) as client:
+    if client is not None:
         resp = await client.post(f"{base}/api/show", json={"model": model_name}, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
+    else:
+        async with httpx.AsyncClient(timeout=10) as own:
+            resp = await own.post(f"{base}/api/show", json={"model": model_name}, headers=headers)
+    resp.raise_for_status()
+    data = resp.json()
     ollama_caps = data.get("capabilities", []) or []
     caps = name_rule_capabilities(model_name)
     if "thinking" in ollama_caps and THINKING not in caps:
@@ -167,6 +188,7 @@ def model_from_row(row: Any) -> Model:
         row["api_key"] or "",
         caps=list(row["capabilities"] or []),
         context_length=row["context_length"],
+        org_id=row.get("org_id"),
     )
 
 
@@ -177,6 +199,7 @@ def _build(
     api_key: str,
     caps: list[str] | None,
     context_length: int | None = None,
+    org_id: uuid.UUID | None = None,
 ) -> Model:
     from pydantic_ai.profiles import ModelProfile
 
@@ -195,6 +218,7 @@ def _build(
             | AIModelProvider.GROQ
             | AIModelProvider.OLLAMA
             | AIModelProvider.OPENROUTER
+            | AIModelProvider.LOCAL
         ):
             from pydantic_ai.models.openai import OpenAIChatModel
             from pydantic_ai.providers.openai import OpenAIProvider
@@ -211,6 +235,17 @@ def _build(
                 url = _v1(base_url or app_settings.llm.vllm_base_url)
                 prov = OpenAIProvider(
                     base_url=url, api_key=api_key or "unused", http_client=_http_client(url)
+                )
+            elif provider == AIModelProvider.LOCAL:
+                from app.services.ai.bridge import PLACEHOLDER_KEY, bridge_client
+
+                if org_id is None:
+                    raise ValueError("A local model needs its organization to find the browser tab")
+                url = _v1(base_url or "http://localhost:11434")
+                prov = OpenAIProvider(
+                    base_url=url,
+                    api_key=api_key or PLACEHOLDER_KEY,
+                    http_client=bridge_client(org_id, _HTTP_TIMEOUT),
                 )
             elif provider == AIModelProvider.OPENROUTER:
                 from pydantic_ai.providers.openrouter import OpenRouterProvider
@@ -275,21 +310,28 @@ async def test_model(
     model_name: str,
     base_url: str,
     api_key: str,
+    org_id: uuid.UUID | None = None,
 ) -> tuple[bool, str]:
     """Send a tiny prompt. Returns (ok, model name or a short error)."""
     caps = name_rule_capabilities(model_name) if provider in _OPEN_PROVIDERS else None
     try:
-        model = _build(provider, model_name, base_url, api_key, caps=caps)
+        model = _build(provider, model_name, base_url, api_key, caps=caps, org_id=org_id)
         agent = Agent(model, instructions="Reply with the single word: OK")
-        result = await asyncio.wait_for(agent.run("ping"), timeout=60)
+        # A local model may need to load into memory first.
+        limit = 180 if provider == AIModelProvider.LOCAL else 60
+        result = await asyncio.wait_for(agent.run("ping"), timeout=limit)
         return (bool(result.output.strip()), model_name)
     except TimeoutError:
-        return (False, "Timed out after 60s")
+        return (False, "Timed out: the model took too long to answer")
     except Exception as exc:
         return (False, _short(exc))
 
 
 def _short(exc: Exception) -> str:
+    from app.services.ai.bridge import offline_reason
+
+    if reason := offline_reason(exc):
+        return reason
     text = str(exc) or type(exc).__name__
     lowered = text.lower()
     if "401" in text or "unauthorized" in lowered or "api key" in lowered:

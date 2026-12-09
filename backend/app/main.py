@@ -11,6 +11,7 @@ from app.api.routes import (
     agent,
     ai_models,
     auth,
+    bridge,
     browse,
     files,
     folders,
@@ -164,5 +165,6 @@ app.include_router(processing.router, prefix="/api")
 app.include_router(search.router, prefix="/api")
 app.include_router(agent.router, prefix="/api")
 app.include_router(ai_models.router, prefix="/api")
+app.include_router(bridge.router, prefix="/api")
 if settings.app.storage_backend == StorageBackendType.LOCAL:
     app.include_router(storage.router, prefix="/api")

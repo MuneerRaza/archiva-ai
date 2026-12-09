@@ -18,6 +18,8 @@ class AIModelProvider(StrEnum):
     GEMINI = "gemini"
     GROQ = "groq"
     OPENROUTER = "openrouter"
+    # A model on the user's own computer, reached through their open browser tab.
+    LOCAL = "local"
 
 
 class AIModelCapability(StrEnum):

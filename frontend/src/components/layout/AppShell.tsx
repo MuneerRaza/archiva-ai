@@ -7,6 +7,7 @@ import { ChatPanel } from "@/components/chat/chat-panel";
 import { ChatToggleFab } from "@/components/chat/chat-toggle-fab";
 import { UploadProgress } from "@/components/files/upload-progress";
 import { useChatContextSync } from "@/hooks/use-chat-context-sync";
+import { useLocalBridge } from "@/hooks/use-local-bridge";
 import { useProcessingEvents } from "@/hooks/use-processing-events";
 import { useStoreHydrated } from "@/hooks/use-store-hydration";
 import { useUIStore } from "@/stores/ui-store";
@@ -22,6 +23,7 @@ interface AppShellProps {
 export function AppShell({ workspaceId, children }: AppShellProps) {
   useProcessingEvents(workspaceId);
   useChatContextSync();
+  useLocalBridge();
   const hydrated = useStoreHydrated();
 
   const pathname = usePathname();
