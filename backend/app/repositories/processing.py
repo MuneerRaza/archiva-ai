@@ -7,6 +7,16 @@ from app.models.file import FileStatus
 from app.models.processing import ProcessingStatus
 from app.repositories.base import BaseRepository
 
+def _pg_text(value: str | None) -> str | None:
+    """Postgres text can't hold NUL (0x00); some PDFs' extracted text contains it."""
+    return value.replace("\x00", "") if value else value
+
+
+def _pg_json(value: object) -> str | None:
+    """JSON for a jsonb column: jsonb rejects the \\u0000 escape too."""
+    return None if value is None else json.dumps(value).replace("\\u0000", "")
+
+
 # Postgres caps a tsvector at 1 MB, so full-text search indexes only the
 # start of very large documents. The full text is still stored and readable.
 TSV_MAX_CHARS = 200_000
@@ -91,16 +101,24 @@ class ProcessingRepository(BaseRepository):
         return rows, total
 
     async def get_all_jobs(
-        self, workspace_id: uuid.UUID, limit: int = 50, offset: int = 0
+        self, workspace_id: uuid.UUID, limit: int = 50, offset: int = 0,
+        latest_per_file: bool = False,
     ) -> tuple[list[asyncpg.Record], int]:
+        """Jobs, newest first. With latest_per_file, only each file's most recent run."""
+        latest = "DISTINCT ON (pj.file_id)" if latest_per_file else ""
+        order = "pj.file_id, pj.created_at DESC" if latest_per_file else "pj.created_at DESC"
         rows = await self._conn.fetch(
-            """
-            SELECT pj.*, f.name AS file_name, f.mime_type AS file_mime_type,
-                   COUNT(*) OVER() AS _total
-            FROM processing_jobs pj
-            LEFT JOIN files f ON f.id = pj.file_id
-            WHERE pj.workspace_id = $1
-            ORDER BY pj.created_at DESC
+            f"""
+            SELECT *, COUNT(*) OVER() AS _total FROM (
+                SELECT {latest} pj.*, f.name AS file_name, f.mime_type AS file_mime_type,
+                       fo.path AS folder_path
+                FROM processing_jobs pj
+                JOIN files f ON f.id = pj.file_id
+                LEFT JOIN folders fo ON fo.id = f.folder_id
+                WHERE pj.workspace_id = $1
+                ORDER BY {order}
+            ) j
+            ORDER BY created_at DESC
             LIMIT $2 OFFSET $3
             """,
             workspace_id,
@@ -129,8 +147,9 @@ class ProcessingRepository(BaseRepository):
         category: str | None = None,
         facts: dict | None = None,
     ) -> asyncpg.Record:
-        structure_json = json.dumps(structure) if structure is not None else None
-        facts_json = json.dumps(facts) if facts is not None else None
+        structure_json = _pg_json(structure)
+        facts_json = _pg_json(facts)
+        raw_text, summary, overview = _pg_text(raw_text), _pg_text(summary), _pg_text(overview)
         return await self._conn.fetchrow(
             """
             INSERT INTO file_contents (file_id, raw_text, summary, overview, structure, page_count, word_count,
@@ -238,8 +257,8 @@ class ProcessingRepository(BaseRepository):
             """,
             file_id,
             table_index,
-            json.dumps(headers),
-            json.dumps(rows),
+            _pg_json(headers),
+            _pg_json(rows),
             page_number,
             sheet_name,
         )

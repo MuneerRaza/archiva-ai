@@ -17,6 +17,16 @@ logger = get_logger(__name__)
 STORAGE_DIR = Path(settings.app.local_storage_path)
 
 
+def _prune_empty_dirs(folder: Path, root: Path) -> None:
+    """Remove now-empty parent folders of a deleted file, up to (not including) root."""
+    while folder != root and folder.is_relative_to(root):
+        try:
+            folder.rmdir()  # only succeeds when empty
+        except OSError:
+            return
+        folder = folder.parent
+
+
 class LocalStorageBackend(StorageBackend):
     """Local filesystem storage backend for development."""
 
@@ -66,6 +76,7 @@ class LocalStorageBackend(StorageBackend):
             path = self._full_path(key)
             if await asyncio.to_thread(path.exists):
                 await asyncio.to_thread(path.unlink)
+            await asyncio.to_thread(_prune_empty_dirs, path.parent, STORAGE_DIR.resolve())
         except Exception as e:
             logger.exception("local_delete_failed", key=key)
             raise StorageError(f"Failed to delete file locally: {e}") from e

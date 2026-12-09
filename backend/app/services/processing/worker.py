@@ -1,11 +1,16 @@
 """Background processing worker — listens for FileUploaded events and processes files."""
 
 import asyncio
+import json
 import uuid
+
+import asyncpg
 
 from app.database import get_pool
 from app.logging import get_logger
 from app.models.file import FileStatus
+from app.models.workspace import WorkspaceSettingsModel
+from app.repositories.processing import ProcessingRepository
 from app.services.processing.events import (
     FileUploaded,
     ProcessingEvent,
@@ -111,8 +116,9 @@ class ProcessingWorker:
         return len(rows)
 
     async def _process(self, event: FileUploaded) -> None:
-        # Mark the file as processing while it waits for a slot, so a restart
-        # before the slot frees up still finds it (see recover_interrupted).
+        # Mark the file as processing and record a queued job right away, so a
+        # restart finds it (see recover_interrupted) and Activity shows the
+        # whole queue, not just the files currently running.
         pool = get_pool()
         async with pool.acquire() as conn:
             await conn.execute(
@@ -120,31 +126,39 @@ class ProcessingWorker:
                 event.file_id,
                 FileStatus.PROCESSING,
             )
+            job_id = (await ProcessingRepository(conn).create_job(event.file_id, event.workspace_id))["id"]
 
-        async with self._semaphore, pool.acquire() as conn:
-            # Fetch workspace settings
-            ws_row = await conn.fetchrow(
-                "SELECT settings FROM workspaces WHERE id = $1",
-                event.workspace_id,
-            )
-            from app.models.workspace import WorkspaceSettingsModel
-            ws_settings = WorkspaceSettingsModel()
-            if ws_row and ws_row["settings"]:
-                import json
-                settings_raw = ws_row["settings"]
-                if isinstance(settings_raw, str):
-                    settings_raw = json.loads(settings_raw)
-                ws_settings = WorkspaceSettingsModel.model_validate(settings_raw)
+        try:
+            async with self._semaphore, pool.acquire() as conn:
+                ws_settings = await _workspace_settings(conn, event.workspace_id)
+                await ProcessingPipeline(conn).process_file(
+                    file_id=event.file_id,
+                    workspace_id=event.workspace_id,
+                    storage_key=event.storage_key,
+                    mime_type=event.mime_type,
+                    workspace_settings=ws_settings,
+                    step_overrides=event.step_overrides,
+                    job_id=job_id,
+                )
+        except asyncio.CancelledError:
+            # Cancelled while still waiting in line: close the queued job.
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE processing_jobs SET status = 'failed', error_message = 'Cancelled',
+                           completed_at = NOW()
+                    WHERE id = $1 AND status = 'queued'
+                    """,
+                    job_id,
+                )
+            raise
 
-            pipeline = ProcessingPipeline(conn)
-            await pipeline.process_file(
-                file_id=event.file_id,
-                workspace_id=event.workspace_id,
-                storage_key=event.storage_key,
-                mime_type=event.mime_type,
-                workspace_settings=ws_settings,
-                step_overrides=event.step_overrides,
-            )
+
+async def _workspace_settings(conn: asyncpg.Connection, workspace_id: uuid.UUID) -> WorkspaceSettingsModel:
+    raw = await conn.fetchval("SELECT settings FROM workspaces WHERE id = $1", workspace_id)
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    return WorkspaceSettingsModel.model_validate(raw or {})
 
 
 # Global singleton

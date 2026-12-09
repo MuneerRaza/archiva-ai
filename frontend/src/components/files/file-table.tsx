@@ -255,7 +255,7 @@ export function FileTable({
                 {formatBytes(file.size_bytes)}
               </TableCell>
               <TableCell>
-                <FileStatusBadge status={file.status} />
+                <FileStatusBadge status={file.status} workspaceId={file.workspace_id} fileId={file.id} />
               </TableCell>
               <TableCell className="text-[13px] text-muted-foreground">
                 {formatDate(file.updated_at)}

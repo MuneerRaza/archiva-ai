@@ -60,3 +60,12 @@ async def test_r2_local_copy_downloads_to_temp_and_cleans_up() -> None:
         assert path.suffix == ".PDF"
         assert path.read_bytes() == b"b:workspaces/w/files/f/Report.PDF"
     assert not path.exists()
+
+
+async def test_delete_removes_empty_folders(storage: local.LocalStorageBackend, tmp_path: Path) -> None:
+    await storage.upload("workspaces/w/files/f1/a.txt", b"a", "text/plain")
+    await storage.upload("workspaces/w/files/f2/b.txt", b"b", "text/plain")
+    await storage.delete("workspaces/w/files/f1/a.txt")
+    root = tmp_path / "storage"
+    assert not (root / "workspaces/w/files/f1").exists()
+    assert (root / "workspaces/w/files/f2/b.txt").exists() and root.exists()

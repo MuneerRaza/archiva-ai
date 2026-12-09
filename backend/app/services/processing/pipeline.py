@@ -76,13 +76,15 @@ class ProcessingPipeline:
         mime_type: str,
         workspace_settings: WorkspaceSettingsModel | None = None,
         step_overrides: list[str] | None = None,
+        job_id: uuid.UUID | None = None,
     ) -> None:
-        """Run the full processing pipeline for a file."""
+        """Run the full processing pipeline for a file (under `job_id` if the
+        worker already queued one)."""
         filename = storage_key.rsplit("/", 1)[-1] if "/" in storage_key else storage_key
         logger.info("pipeline_start", file_id=str(file_id), mime_type=mime_type, step_overrides=step_overrides)
 
-        job_row = await self._repo.create_job(file_id, workspace_id)
-        job_id: uuid.UUID = job_row["id"]
+        if job_id is None:
+            job_id = (await self._repo.create_job(file_id, workspace_id))["id"]
         steps: dict[str, str] = {}
 
         # Everything after job creation is inside the try, so a cancel or

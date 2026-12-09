@@ -308,7 +308,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
   }
 
   return (
-    <div className="relative flex flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <FileBrowserToolbar
         breadcrumbs={breadcrumbs}
         onNavigate={navigateToBreadcrumb}
@@ -365,7 +365,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
       ) : isEmpty ? (
         <EmptyState isRoot={currentFolderId === null} />
       ) : (
-        <ScrollArea className="flex-1" onClick={handleBackgroundClick}>
+        <ScrollArea className="min-h-0 flex-1" onClick={handleBackgroundClick}>
           <div ref={contentAreaRef} className="relative" style={{ minHeight: "calc(100vh - 120px)" }}>
             {viewMode === "grid" ? (
               <FileGrid

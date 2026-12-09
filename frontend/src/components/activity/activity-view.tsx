@@ -1,610 +1,274 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Copy,
-  ExternalLink,
-  ListChecks,
-  Loader2,
-  RefreshCw,
-  Search,
-  Upload,
-} from "lucide-react";
-import { useIsMutating } from "@tanstack/react-query";
+/**
+ * Activity: what processing is doing, one row per file (its latest run).
+ *
+ * Needs attention (failed, with a plain reason and Retry) first, then what's
+ * running and queued, then finished files, newest first. Polls while anything
+ * is active, and slowly otherwise so new uploads always appear.
+ */
 
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { AlertCircle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCw, Search, SlidersHorizontal } from "lucide-react";
+
+import { explainError } from "@/components/files/file-status-badge";
+import { ReprocessDialog } from "@/components/files/reprocess-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
-import { ReprocessDialog } from "@/components/files/reprocess-dialog";
-import { useProcessingHistory } from "@/lib/queries/processing";
 import { getFileIcon } from "@/lib/file-icons";
+import { useProcessingHistory, useReprocess } from "@/lib/queries/processing";
 import { cn } from "@/lib/utils";
+import { useUploadStore } from "@/stores/upload-store";
 import type { ProcessingJob } from "@/types/models";
 
-interface ActivityViewProps {
-  workspaceId: string;
+type Filter = "all" | "failed" | "active" | "done";
+
+const STEP_LABELS: Record<string, string> = {
+  extraction: "Text",
+  ocr: "OCR",
+  transcription: "Transcript",
+  description: "Image",
+  structure: "Headings",
+  summary: "Summary",
+  overview: "Organize",
+};
+
+function bucket(job: ProcessingJob): Exclude<Filter, "all"> {
+  if (job.status === "failed") return "failed";
+  if (job.status === "queued" || job.status === "running") return "active";
+  return "done";
 }
 
-type StatusFilter = "all" | "running" | "completed" | "failed";
+export function ActivityView({ workspaceId }: { workspaceId: string }) {
+  const { data: jobs = [], isLoading, refetch, isFetching } = useProcessingHistory(workspaceId);
+  const highlight = useSearchParams().get("file");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [reprocess, setReprocess] = useState<ProcessingJob | null>(null);
 
-interface JobContextMenuState {
-  x: number;
-  y: number;
-  fileId: string;
-  fileName: string;
-  canReprocess: boolean;
-}
+  const uploadTotal = useUploadStore((s) => s.total);
+  const uploadDone = useUploadStore((s) => s.done);
+  const uploadPhase = useUploadStore((s) => s.folderPhase);
+  const uploading = uploadPhase !== "idle" && uploadPhase !== "done";
 
-export function ActivityView({ workspaceId }: ActivityViewProps) {
-  const router = useRouter();
-  const { data: jobs, isLoading, refetch, isFetching } = useProcessingHistory(workspaceId);
-  const uploading = useIsMutating({ mutationKey: ["upload-file"] });
-  const [reprocessTarget, setReprocessTarget] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [expandedFiles, setExpandedFiles] = useState<Set<string>>(new Set());
-  const [ctxMenu, setCtxMenu] = useState<JobContextMenuState | null>(null);
-  const ctxRef = useRef<HTMLDivElement>(null);
+  const counts = useMemo(() => {
+    const c = { failed: 0, active: 0, done: 0 };
+    for (const j of jobs) c[bucket(j)]++;
+    return c;
+  }, [jobs]);
 
-  // Close context menu on outside click / escape
-  useEffect(() => {
-    if (!ctxMenu) return;
-    function close() { setCtxMenu(null); }
-    function handleKey(e: KeyboardEvent) { if (e.key === "Escape") close(); }
-    function handleClick(e: MouseEvent) {
-      if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) close();
-    }
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [ctxMenu]);
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return jobs.filter(
+      (j) =>
+        (filter === "all" || bucket(j) === filter) &&
+        (!q || `${j.folder_path ?? ""}/${j.file_name ?? ""}`.toLowerCase().includes(q)),
+    );
+  }, [jobs, filter, query]);
 
-  const handleJobContextMenu = useCallback(
-    (e: React.MouseEvent, fileId: string, fileName: string, canReprocess: boolean) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setCtxMenu({ x: e.clientX, y: e.clientY, fileId, fileName, canReprocess });
-    },
-    [],
-  );
-
-  // Group jobs by file_id, then filter
-  const { groupedJobs, activeCount } = useMemo(() => {
-    if (!jobs) return { groupedJobs: [], activeCount: 0 };
-
-    let active = 0;
-    const fileMap = new Map<string, { jobs: ProcessingJob[]; latestJob: ProcessingJob }>();
-
-    for (const job of jobs) {
-      if (job.status === "queued" || job.status === "running") active++;
-
-      const key = job.file_id;
-      const existing = fileMap.get(key);
-      if (existing) {
-        existing.jobs.push(job);
-      } else {
-        fileMap.set(key, { jobs: [job], latestJob: job });
-      }
-    }
-
-    // Sort groups by most recent job timestamp (latest first)
-    let groups = Array.from(fileMap.values()).sort((a, b) => {
-      const aTime = new Date(a.latestJob.created_at).getTime();
-      const bTime = new Date(b.latestJob.created_at).getTime();
-      return bTime - aTime;
-    });
-
-    // Search filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      groups = groups.filter(
-        (g) => (g.latestJob.file_name ?? "").toLowerCase().includes(q),
-      );
-    }
-
-    // Status filter
-    if (statusFilter !== "all") {
-      if (statusFilter === "running") {
-        groups = groups.filter((g) =>
-          g.latestJob.status === "queued" || g.latestJob.status === "running",
-        );
-      } else {
-        groups = groups.filter((g) => g.latestJob.status === statusFilter);
-      }
-    }
-
-    return { groupedJobs: groups, activeCount: active };
-  }, [jobs, searchQuery, statusFilter]);
-
-  function toggleExpanded(fileId: string) {
-    setExpandedFiles((prev) => {
-      const next = new Set(prev);
-      if (next.has(fileId)) {
-        next.delete(fileId);
-      } else {
-        next.add(fileId);
-      }
-      return next;
-    });
-  }
-
-  const FILTERS: { value: StatusFilter; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "running", label: "Active" },
-    { value: "completed", label: "Completed" },
-    { value: "failed", label: "Failed" },
+  const sections: { key: Exclude<Filter, "all">; title: string }[] = [
+    { key: "failed", title: "Needs attention" },
+    { key: "active", title: "In progress" },
+    { key: "done", title: "Done" },
   ];
 
+  useEffect(() => {
+    if (!highlight || !jobs.length) return;
+    document.getElementById(`job-${highlight}`)?.scrollIntoView({ block: "center" });
+  }, [highlight, jobs.length]);
+
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      {/* Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--overlay-6)] px-4">
-        <div className="flex items-center gap-2">
-          <ListChecks className="h-4 w-4 text-muted-foreground" />
-          <h1 className="text-[15px] font-semibold">Activity</h1>
-          {activeCount > 0 && (
-            <span className="rounded-full bg-blue-500/15 px-1.5 py-0 text-[10px] font-medium text-blue-400">
-              {activeCount} active
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {jobs && (
-            <span className="text-[12px] text-muted-foreground">
-              {jobs.length} job{jobs.length !== 1 ? "s" : ""}
-            </span>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 p-0"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            aria-label="Refresh activity"
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--overlay-6)] px-4">
+        <h1 className="text-[14px] font-semibold">Activity</h1>
+        <span className="text-[12px] text-muted-foreground">{jobs.length} files</span>
+        <Button variant="ghost" size="sm" className="ml-auto h-7" onClick={() => refetch()} aria-label="Refresh">
+          <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
+        </Button>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--overlay-6)] px-4 py-2.5">
+        {(
+          [
+            ["all", "All", jobs.length],
+            ["failed", "Needs attention", counts.failed],
+            ["active", "In progress", counts.active],
+            ["done", "Done", counts.done],
+          ] as const
+        ).map(([key, label, n]) => (
+          <button
+            key={key}
+            onClick={() => setFilter(key)}
+            className={cn(
+              "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition-colors",
+              filter === key ? "bg-[var(--overlay-8)] text-foreground" : "text-muted-foreground hover:text-foreground",
+              key === "failed" && n > 0 && "text-red-400",
+            )}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
-          </Button>
+            {label}
+            <span className="tabular-nums opacity-70">{n}</span>
+          </button>
+        ))}
+        <div className="relative ml-auto w-full max-w-xs sm:w-64">
+          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files or folders" className="h-8 pl-8 text-[13px]" />
         </div>
       </div>
 
-      {/* Inline upload status bar (replaces the floating card on this page) */}
-      {uploading > 0 && (
-        <div className="flex items-center gap-2 border-b border-[var(--overlay-6)] bg-blue-500/5 px-4 py-2">
-          <Upload className="h-3.5 w-3.5 text-blue-400" />
-          <span className="text-[12px] font-medium">
-            Uploading {uploading} file{uploading > 1 ? "s" : ""}...
-          </span>
-          <Progress className="ml-auto h-1 w-32" />
-        </div>
-      )}
-
-      {/* Search + Filters */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--overlay-6)] px-4 py-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/50" />
-          <Input
-            placeholder="Search files..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-8 pl-8 text-[13px]"
-          />
-        </div>
-        <div className="flex gap-0.5 rounded-lg bg-[var(--overlay-3)] p-0.5">
-          {FILTERS.map((f) => (
-            <button
-              key={f.value}
-              onClick={() => setStatusFilter(f.value)}
-              className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                statusFilter === f.value
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto">
-        {isLoading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {uploading && (
+          <div className="flex items-center gap-2 border-b border-[var(--overlay-6)] bg-primary/5 px-4 py-2 text-[12px]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+            Uploading {uploadDone} of {uploadTotal} files. They appear here as they arrive.
           </div>
-        ) : groupedJobs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--overlay-3)] ring-1 ring-[var(--overlay-6)]">
-              <ListChecks className="h-5 w-5 text-muted-foreground/40" />
-            </div>
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">
-                {searchQuery || statusFilter !== "all"
-                  ? "No matching jobs"
-                  : "No processing activity"}
-              </p>
-              <p className="mt-1 max-w-[280px] text-[12px] text-muted-foreground/50">
-                {searchQuery || statusFilter !== "all"
-                  ? "Try adjusting your search or filters."
-                  : "Upload files to your workspace and processing jobs will appear here."}
-              </p>
-            </div>
+        )}
+
+        {isLoading ? (
+          <p className="p-6 text-[13px] text-muted-foreground">Loading…</p>
+        ) : visible.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 p-12 text-center text-[13px] text-muted-foreground">
+            <CheckCircle2 className="h-6 w-6" />
+            {jobs.length === 0 ? "Nothing processed yet. Upload files and their progress shows here." : "Nothing matches."}
           </div>
         ) : (
-          <div className="p-3 space-y-2">
-            {groupedJobs.map(({ jobs: fileJobs, latestJob }) => {
-              const fileId = latestJob.file_id;
-              const isExpanded = expandedFiles.has(fileId);
-              const hasMultipleRuns = fileJobs.length > 1;
-              const isLatestActive = latestJob.status === "queued" || latestJob.status === "running";
-              const canReprocess = !isLatestActive;
-
-              return (
-                <div
-                  key={fileId}
-                  id={`job-${latestJob.id}`}
-                  className="rounded-lg border border-[var(--overlay-6)] bg-[var(--overlay-2)] overflow-hidden"
-                  onContextMenu={(e) =>
-                    handleJobContextMenu(
-                      e,
-                      latestJob.file_id,
-                      latestJob.file_name ?? "Unknown file",
-                      canReprocess,
-                    )
-                  }
-                >
-                  {/* File header row */}
-                  <div className="flex items-center gap-3 px-3 py-2.5">
-                    {/* File icon */}
-                    <FileIcon mimeType={latestJob.file_mime_type} />
-
-                    {/* File name + status inline */}
-                    <div className="min-w-0 flex-1">
-                      <span className="truncate text-[13px] font-medium text-foreground/90">
-                        {latestJob.file_name ?? "Unknown file"}
-                      </span>
-                    </div>
-
-                    {/* Status indicator — compact, no badge */}
-                    <StatusIndicator status={latestJob.status} />
-
-                    {/* Timestamp */}
-                    <span className="shrink-0 text-[11px] text-muted-foreground/40">
-                      {formatRelativeTime(latestJob.created_at)}
-                    </span>
-
-                    {/* Reprocess button */}
-                    {canReprocess && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 shrink-0 gap-1.5 px-2.5 text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={() =>
-                          setReprocessTarget({
-                            id: latestJob.file_id,
-                            name: latestJob.file_name ?? "Unknown file",
-                          })
-                        }
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        Reprocess
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Steps row — compact, text-only, beneath the header */}
-                  <StepsRow job={latestJob} />
-
-                  {/* Progress bar for active jobs */}
-                  {isLatestActive && (
-                    <div className="flex items-center gap-2 px-3 pb-2.5">
-                      <Progress value={latestJob.progress} className="h-1 flex-1" />
-                      <span className="text-[10px] tabular-nums text-muted-foreground/60">
-                        {Math.round(latestJob.progress)}%
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Error for latest */}
-                  {latestJob.status === "failed" && latestJob.error_message && (
-                    <div className="mx-3 mb-2.5 flex items-start gap-1.5 rounded-md bg-destructive/5 px-2.5 py-1.5">
-                      <AlertCircle className="mt-0.5 h-3 w-3 shrink-0 text-destructive/70" />
-                      <p className="text-[11px] text-destructive/80 line-clamp-2">
-                        {latestJob.error_message}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Previous runs toggle */}
-                  {hasMultipleRuns && (
-                    <>
-                      <button
-                        onClick={() => toggleExpanded(fileId)}
-                        className="flex w-full items-center gap-1.5 border-t border-[var(--overlay-4)] px-3 py-1.5 text-[11px] text-muted-foreground/50 transition-colors hover:bg-[var(--overlay-2)] hover:text-muted-foreground"
-                      >
-                        {isExpanded ? (
-                          <ChevronDown className="h-3 w-3" />
-                        ) : (
-                          <ChevronRight className="h-3 w-3" />
-                        )}
-                        {fileJobs.length - 1} previous run{fileJobs.length - 1 !== 1 ? "s" : ""}
-                      </button>
-
-                      {isExpanded && (
-                        <div className="border-t border-[var(--overlay-4)] bg-[var(--overlay-2)]">
-                          {fileJobs.slice(1).map((job) => (
-                            <HistoryRow key={job.id} job={job} />
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          sections.map(({ key, title }) => {
+            const rows = visible.filter((j) => bucket(j) === key);
+            if (!rows.length) return null;
+            return (
+              <section key={key}>
+                <h2 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--overlay-6)] bg-background/95 px-4 py-2 text-[12px] font-medium text-muted-foreground backdrop-blur">
+                  {title}
+                  <span className="tabular-nums">{rows.length}</span>
+                </h2>
+                <ul>
+                  {rows.map((job) => (
+                    <JobRow
+                      key={job.id}
+                      job={job}
+                      workspaceId={workspaceId}
+                      highlighted={job.file_id === highlight}
+                      onReprocess={() => setReprocess(job)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            );
+          })
         )}
       </div>
 
-      {reprocessTarget && (
+      {reprocess && (
         <ReprocessDialog
           workspaceId={workspaceId}
-          fileId={reprocessTarget.id}
-          fileName={reprocessTarget.name}
-          open={true}
-          onOpenChange={(open) => {
-            if (!open) setReprocessTarget(null);
-          }}
+          fileId={reprocess.file_id}
+          fileName={reprocess.file_name ?? ""}
+          mimeType={reprocess.file_mime_type ?? ""}
+          open
+          onOpenChange={(open) => !open && setReprocess(null)}
         />
       )}
-
-      {/* Context menu */}
-      {ctxMenu && (
-        <div
-          ref={ctxRef}
-          className="fixed z-50 min-w-[160px] rounded-md border border-[var(--overlay-8)] bg-popover p-1 shadow-md animate-in fade-in-0 zoom-in-95"
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-        >
-          <button
-            onClick={() => {
-              router.push(`/app/${workspaceId}/file/${ctxMenu.fileId}`);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] text-popover-foreground transition-colors hover:bg-accent"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            View file
-          </button>
-          {ctxMenu.canReprocess && (
-            <button
-              onClick={() => {
-                setReprocessTarget({ id: ctxMenu.fileId, name: ctxMenu.fileName });
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] text-popover-foreground transition-colors hover:bg-accent"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Reprocess
-            </button>
-          )}
-          <div className="my-1 h-px bg-[var(--overlay-6)]" />
-          <button
-            onClick={() => {
-              navigator.clipboard.writeText(ctxMenu.fileName);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] text-popover-foreground transition-colors hover:bg-accent"
-          >
-            <Copy className="h-3.5 w-3.5" />
-            Copy name
-          </button>
-        </div>
-      )}
     </div>
   );
 }
 
-/* ---------- Step status parsing — "failed: reason" / "skipped: reason" ---------- */
-
-function parseStepStatus(raw: string): { status: string; reason: string | null } {
-  for (const status of ["failed", "skipped"]) {
-    if (raw.startsWith(`${status}:`)) {
-      return { status, reason: raw.slice(status.length + 1).trim() };
-    }
-  }
-  return { status: raw, reason: null };
-}
-
-/** Plain "skipped" steps are noise; a skip with a reason is worth showing. */
-const isVisibleStep = ([, raw]: [string, string]) => raw !== "skipped";
-
-/* ---------- Steps row — compact text with dots and failure reasons ---------- */
-
-function StepsRow({ job }: { job: ProcessingJob }) {
-  const visibleSteps = Object.entries(job.steps ?? {}).filter(isVisibleStep);
-
-  if (visibleSteps.length === 0) return null;
-
-  const notedSteps = visibleSteps
-    .map(([step, raw]) => ({ step, ...parseStepStatus(raw) }))
-    .filter((s) => s.reason);
+function JobRow({
+  job,
+  workspaceId,
+  highlighted,
+  onReprocess,
+}: {
+  job: ProcessingJob;
+  workspaceId: string;
+  highlighted: boolean;
+  onReprocess: () => void;
+}) {
+  const retry = useReprocess(workspaceId);
+  const kind = bucket(job);
+  const icon = job.file_mime_type ? getFileIcon(job.file_mime_type) : null;
+  const Icon = icon?.icon ?? Clock;
+  const steps = Object.entries(job.steps ?? {}).filter(([, v]) => v !== "skipped");
+  const failedStep = steps.find(([, v]) => v.startsWith("failed"));
+  const raw = job.error_message || (failedStep ? failedStep[1].slice(7).trim() : "");
 
   return (
-    <div className="space-y-1 px-3 pb-2">
-      <div className="flex items-center gap-1">
-        {visibleSteps.map(([step, raw], i) => {
-          const { status } = parseStepStatus(raw);
-          return (
-            <span key={step} className="flex items-center gap-1">
-              {i > 0 && <span className="text-muted-foreground/20">&middot;</span>}
-              <StepDot status={status} />
-              <span className={cn(
-                "text-[11px]",
-                status === "completed" ? "text-muted-foreground/60" :
-                status === "failed" ? "text-destructive/70" :
-                status === "running" ? "text-blue-400" :
-                "text-muted-foreground/40",
-              )}>
-                {step.charAt(0).toUpperCase() + step.slice(1)}
+    <li
+      id={`job-${job.file_id}`}
+      className={cn(
+        "group grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-[var(--overlay-4)] px-4 py-2.5",
+        highlighted && "bg-primary/10",
+      )}
+    >
+      <Icon className={cn("h-4 w-4", icon?.color ?? "text-muted-foreground")} />
+      <div className="min-w-0">
+        <Link
+          href={`/app/${workspaceId}/file/${job.file_id}`}
+          className="block truncate text-[13px] font-medium hover:underline"
+          title={job.file_name ?? ""}
+        >
+          {job.file_name}
+        </Link>
+        <p className="truncate text-[12px] text-muted-foreground">
+          {job.folder_path || "Home"}
+          {kind === "done" && steps.length > 0 && (
+            <> · {steps.map(([k, v]) => `${STEP_LABELS[k] ?? k}${v.startsWith("skipped:") ? " (skipped)" : ""}`).join(", ")}</>
+          )}
+        </p>
+        {kind === "failed" && (
+          <p className="mt-0.5 text-[12px] text-red-400" title={raw}>
+            <AlertCircle className="mr-1 inline h-3 w-3 align-[-2px]" />
+            {explainError(raw)}
+          </p>
+        )}
+      </div>
+
+      <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
+        {kind === "active" &&
+          (job.status === "running" ? (
+            <span className="flex items-center gap-2">
+              <span className="h-1 w-16 overflow-hidden rounded bg-[var(--overlay-8)]">
+                <span className="block h-full bg-primary transition-all" style={{ width: `${Math.max(5, job.progress)}%` }} />
               </span>
+              <span className="tabular-nums">{Math.round(job.progress)}%</span>
             </span>
-          );
-        })}
+          ) : (
+            <span>Queued</span>
+          ))}
+        {kind !== "active" && <span className="whitespace-nowrap">{timeAgo(job.completed_at ?? job.created_at)}</span>}
+        {kind === "done" && duration(job) && <span className="hidden whitespace-nowrap sm:inline">took {duration(job)}</span>}
+        {kind === "failed" ? (
+          <Button size="sm" variant="outline" className="h-7" disabled={retry.isPending} onClick={() => retry.mutate({ fileId: job.file_id })}>
+            <RotateCw className="mr-1 h-3.5 w-3.5" />
+            Retry
+          </Button>
+        ) : kind === "done" ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+            onClick={onReprocess}
+            title="Run processing steps again"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </Button>
+        ) : null}
       </div>
-      {notedSteps.map(({ step, status, reason }) => (
-        <div
-          key={step}
-          className={cn(
-            "flex items-start gap-1.5 text-[10px]",
-            status === "failed" ? "text-destructive/60" : "text-muted-foreground/60",
-          )}
-        >
-          <AlertCircle className="mt-0.5 h-2.5 w-2.5 shrink-0" />
-          <span className="line-clamp-2">
-            <span className="font-medium">{step.charAt(0).toUpperCase() + step.slice(1)}:</span>{" "}
-            {reason}
-          </span>
-        </div>
-      ))}
-    </div>
+    </li>
   );
 }
 
-function StepDot({ status }: { status: string }) {
-  if (status === "running") {
-    return <Loader2 className="h-2.5 w-2.5 animate-spin text-blue-400" />;
-  }
-  return (
-    <span className={cn(
-      "inline-block h-1.5 w-1.5 rounded-full",
-      status === "completed" ? "bg-emerald-400/60" :
-      status === "failed" ? "bg-destructive/60" :
-      "bg-muted-foreground/30",
-    )} />
-  );
+function duration(job: ProcessingJob): string | null {
+  if (!job.started_at || !job.completed_at) return null;
+  const s = Math.max(0, (new Date(job.completed_at).getTime() - new Date(job.started_at).getTime()) / 1000);
+  return s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 }
 
-/* ---------- History row — minimal for previous runs ---------- */
-
-function HistoryRow({ job }: { job: ProcessingJob }) {
-  const notedSteps = Object.entries(job.steps ?? {})
-    .map(([step, raw]) => ({ step, ...parseStepStatus(raw) }))
-    .filter((s) => s.reason);
-
-  return (
-    <div className="space-y-0.5 px-3 py-1.5">
-      <div className="flex items-center gap-2">
-        <StatusIndicator status={job.status} />
-        <StepsInline job={job} />
-        <div className="flex-1" />
-        <span className="shrink-0 text-[10px] text-muted-foreground/40">
-          {formatRelativeTime(job.created_at)}
-        </span>
-      </div>
-      {job.status === "failed" && job.error_message && (
-        <div className="flex items-start gap-1.5 pl-5 text-[10px] text-destructive/60">
-          <span className="line-clamp-1">{job.error_message}</span>
-        </div>
-      )}
-      {notedSteps.map(({ step, status, reason }) => (
-        <div
-          key={step}
-          className={cn(
-            "flex items-start gap-1.5 pl-5 text-[10px]",
-            status === "failed" ? "text-destructive/60" : "text-muted-foreground/60",
-          )}
-        >
-          <span className="line-clamp-1">
-            <span className="font-medium">{step.charAt(0).toUpperCase() + step.slice(1)}:</span>{" "}
-            {reason}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function StepsInline({ job }: { job: ProcessingJob }) {
-  const visibleSteps = Object.entries(job.steps ?? {}).filter(isVisibleStep);
-
-  if (visibleSteps.length === 0) return null;
-
-  return (
-    <div className="flex items-center gap-1">
-      {visibleSteps.map(([step, raw], i) => {
-        const { status } = parseStepStatus(raw);
-        return (
-          <span key={step} className="flex items-center gap-1">
-            {i > 0 && <span className="text-muted-foreground/20">&middot;</span>}
-            <StepDot status={status} />
-            <span className={cn(
-              "text-[10px]",
-              status === "completed" ? "text-muted-foreground/50" :
-              status === "failed" ? "text-destructive/60" :
-              status === "running" ? "text-blue-400/80" :
-              "text-muted-foreground/30",
-            )}>
-              {step.charAt(0).toUpperCase() + step.slice(1)}
-            </span>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ---------- Sub-components ---------- */
-
-function FileIcon({ mimeType }: { mimeType: string | null }) {
-  const fileIcon = mimeType ? getFileIcon(mimeType) : null;
-  const Icon = fileIcon?.icon ?? Clock;
-  const iconColor = fileIcon?.color ?? "text-muted-foreground";
-
-  return (
-    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--overlay-4)]">
-      <Icon className={`h-4 w-4 ${iconColor}`} />
-    </div>
-  );
-}
-
-function StatusIndicator({ status }: { status: ProcessingJob["status"] }) {
-  switch (status) {
-    case "queued":
-      return <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />;
-    case "running":
-      return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-400" />;
-    case "completed":
-      return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400/70" />;
-    case "failed":
-      return <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive/70" />;
-  }
-}
-
-function formatRelativeTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffSec = Math.floor(diffMs / 1000);
-
-  if (diffSec < 60) return "just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d ago`;
-
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+function timeAgo(dateStr: string): string {
+  const s = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(dateStr).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

@@ -121,7 +121,7 @@ export function DropZone({ workspaceId, children }: DropZoneProps) {
 
   return (
     <div
-      className="relative flex flex-1 flex-col"
+      className="relative flex min-h-0 flex-1 flex-col"
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}

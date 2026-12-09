@@ -37,6 +37,7 @@ class ProcessingJobResponse(BaseModel):
     created_at: datetime
     file_name: str | None = None
     file_mime_type: str | None = None
+    folder_path: str | None = None
 
     @classmethod
     def from_row(cls, row: object) -> "ProcessingJobResponse":
@@ -55,6 +56,7 @@ class ProcessingJobResponse(BaseModel):
         # file_name and file_mime_type come from JOIN queries — may not be present
         file_name = r["file_name"] if "file_name" in r.keys() else None
         file_mime_type = r["file_mime_type"] if "file_mime_type" in r.keys() else None
+        folder_path = r["folder_path"] if "folder_path" in r.keys() else None
 
         return cls(
             id=r["id"],
@@ -70,4 +72,5 @@ class ProcessingJobResponse(BaseModel):
             created_at=r["created_at"],
             file_name=file_name,
             file_mime_type=file_mime_type,
+            folder_path=folder_path,
         )

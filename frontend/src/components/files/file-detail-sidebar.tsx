@@ -99,7 +99,7 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
           {/* Status + Actions */}
           <div className="border-b border-[var(--overlay-6)] p-4">
             <div className="flex items-center justify-between">
-              <FileStatusBadge status={file.status} />
+              <FileStatusBadge status={file.status} workspaceId={file.workspace_id} fileId={file.id} />
               <Button
                 variant="ghost"
                 size="icon"

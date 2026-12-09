@@ -37,7 +37,7 @@ export default function RootLayout({
         className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}
       >
         <Providers>{children}</Providers>
-        <Toaster position="top-right" />
+        <Toaster position="bottom-center" />
       </body>
     </html>
   );

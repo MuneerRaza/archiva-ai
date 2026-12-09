@@ -14,6 +14,36 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
+interface DirHandle {
+  kind: "directory";
+  name: string;
+  values(): AsyncIterable<DirHandle | FileHandle>;
+}
+
+interface FileHandle {
+  kind: "file";
+  name: string;
+  getFile(): Promise<File>;
+}
+
+const JUNK = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+
+/** Every file under a folder handle, with its path kept as webkitRelativePath. */
+async function filesFromHandle(dir: DirHandle, path: string): Promise<File[]> {
+  const out: File[] = [];
+  for await (const entry of dir.values()) {
+    if (entry.name.startsWith(".") || JUNK.has(entry.name)) continue;
+    if (entry.kind === "directory") {
+      out.push(...(await filesFromHandle(entry, `${path}/${entry.name}`)));
+    } else {
+      const file = await entry.getFile();
+      Object.defineProperty(file, "webkitRelativePath", { value: `${path}/${entry.name}` });
+      out.push(file);
+    }
+  }
+  return out;
+}
+
 interface UploadDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +66,22 @@ export function UploadDialog({ open, onOpenChange, destination, onFiles }: Uploa
     if (files.length === 0) return;
     onOpenChange(false);
     onFiles(files);
+  }
+
+  /** Chrome/Edge/Arc: the File System Access API folder picker. Others: the classic picker. */
+  async function chooseFolder() {
+    const picker = (window as unknown as { showDirectoryPicker?: (o: { mode: "read" }) => Promise<DirHandle> })
+      .showDirectoryPicker;
+    if (!picker) {
+      folderRef.current?.click();
+      return;
+    }
+    try {
+      const dir = await picker({ mode: "read" });
+      send(await filesFromHandle(dir, dir.name));
+    } catch (err) {
+      if ((err as DOMException)?.name !== "AbortError") folderRef.current?.click();
+    }
   }
 
   function picked(e: React.ChangeEvent<HTMLInputElement>) {
@@ -86,7 +132,7 @@ export function UploadDialog({ open, onOpenChange, destination, onFiles }: Uploa
               <Upload className="mr-1.5 h-4 w-4" />
               Choose files
             </Button>
-            <Button variant="outline" onClick={() => folderRef.current?.click()}>
+            <Button variant="outline" onClick={chooseFolder}>
               <FolderUp className="mr-1.5 h-4 w-4" />
               Choose a folder
             </Button>

@@ -6,8 +6,13 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { DataResponse, ListResponse, ProcessingJob } from "@/types/models";
 
-export function useProcessingStatus(workspaceId: string, fileId: string) {
+export function useProcessingStatus(
+  workspaceId: string,
+  fileId: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   return useQuery({
+    enabled,
     queryKey: ["processing", workspaceId, fileId],
     queryFn: () =>
       api.get<DataResponse<ProcessingJob>>(
@@ -56,16 +61,15 @@ export function useProcessingHistory(workspaceId: string) {
     queryKey: ["processing-history", workspaceId],
     queryFn: () =>
       api.get<ListResponse<ProcessingJob>>(
-        `/workspaces/${workspaceId}/processing/history?limit=100`,
+        `/workspaces/${workspaceId}/processing/history?limit=300&latest_per_file=true`,
       ),
     select: (res) => res.data,
+    // Fast while anything is running; slower when idle, but never stop,
+    // so files uploaded later still show up.
     refetchInterval: (query) => {
       const jobs = query.state.data?.data;
-      if (!jobs) return 5000;
-      const hasActive = jobs.some(
-        (j) => j.status === "queued" || j.status === "running",
-      );
-      return hasActive ? 3000 : false;
+      const active = jobs?.some((j) => j.status === "queued" || j.status === "running");
+      return active ? 2500 : 10000;
     },
   });
 }

@@ -36,3 +36,15 @@ async def test_huge_unique_text_indexes(db: asyncpg.Connection, tenants: tuple[T
     row = await ProcessingRepository(db).upsert_file_content(file_id=a.file_id, raw_text=big)
     assert row["raw_text"] == big
     assert row["tsv"] is not None
+
+
+@pytest.mark.db
+async def test_nul_bytes_are_stripped(db: asyncpg.Connection, tenants: tuple[Tenant, Tenant]) -> None:
+    """Some PDFs' text contains NUL, which Postgres text and jsonb reject."""
+    a, _ = tenants
+    repo = ProcessingRepository(db)
+    row = await repo.upsert_file_content(
+        file_id=a.file_id, raw_text="Name:\x00 Muneer", structure={"title": "A\x00B"},
+    )
+    assert row["raw_text"] == "Name: Muneer"
+    await repo.insert_file_table(file_id=a.file_id, table_index=0, headers=["a\x00"], rows=[["x\x00y"]])

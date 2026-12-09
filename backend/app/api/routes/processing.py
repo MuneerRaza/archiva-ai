@@ -111,11 +111,12 @@ async def list_active_jobs(
 async def list_all_jobs(
     workspace_id: VerifiedWorkspaceId,
     conn: DbConn,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    latest_per_file: bool = Query(default=False),
 ) -> ListResponse[ProcessingJobResponse]:
     repo = ProcessingRepository(conn)
-    rows, total = await repo.get_all_jobs(workspace_id, limit, offset)
+    rows, total = await repo.get_all_jobs(workspace_id, limit, offset, latest_per_file)
     return ListResponse(
         data=[ProcessingJobResponse.from_row(r) for r in rows],
         pagination=Pagination(

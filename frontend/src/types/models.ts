@@ -347,4 +347,5 @@ export interface ProcessingJob {
   created_at: string;
   file_name: string | null;
   file_mime_type: string | null;
+  folder_path: string | null;
 }
