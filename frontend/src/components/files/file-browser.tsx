@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDragSelect } from "@/hooks/use-drag-select";
 import { useUploader } from "@/hooks/use-uploader";
 import { DuplicateDialog } from "@/components/files/duplicate-dialog";
+import { UploadDialog } from "@/components/files/upload-dialog";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useBrowse } from "@/lib/queries/browse";
 import { useBulkDeleteFiles, useDeleteFile, useMoveFiles } from "@/lib/queries/files";
@@ -102,8 +103,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
     y: number;
   } | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const contentAreaRef = useRef<HTMLDivElement>(null);
 
   const browseQuery = useBrowse(workspaceId, currentFolderId, sortBy, sortDir);
@@ -227,18 +227,7 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
   }
 
   function handleUploadClick() {
-    fileInputRef.current?.click();
-  }
-
-  function handleUploadFolderClick() {
-    folderInputRef.current?.click();
-  }
-
-  // Both pickers (files, or a whole folder) go through the same uploader.
-  function handlePicked(e: React.ChangeEvent<HTMLInputElement>) {
-    const fileList = e.target.files;
-    if (fileList && fileList.length > 0) uploader.mutate(Array.from(fileList));
-    e.target.value = "";
+    setUploadOpen(true);
   }
 
   function handleBulkDeleteClick() {
@@ -333,7 +322,6 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
         canGoBack={currentFolderId !== null}
         onCreateFolder={() => setCreateFolderOpen(true)}
         onUploadClick={handleUploadClick}
-        onUploadFolderClick={handleUploadFolderClick}
         onBulkDelete={handleBulkDeleteClick}
         onBulkReprocess={() => setBulkReprocessOpen(true)}
         selectionHasOnlyFiles={selectedIds.size > 0 && Array.from(selectedIds).every((id) => !folders.some((f) => f.id === id))}
@@ -353,22 +341,11 @@ export function FileBrowser({ workspaceId }: FileBrowserProps) {
         }}
       />
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={handlePicked}
-      />
-      <input
-        ref={(el) => {
-          (folderInputRef as React.MutableRefObject<HTMLInputElement | null>).current = el;
-          if (el) el.setAttribute("webkitdirectory", "");
-        }}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={handlePicked}
+      <UploadDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        destination={breadcrumbs.length ? breadcrumbs[breadcrumbs.length - 1].name : "Home"}
+        onFiles={(files) => uploader.mutate(files)}
       />
 
       {isLoading || !hydrated ? (

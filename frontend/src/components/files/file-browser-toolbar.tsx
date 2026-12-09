@@ -11,7 +11,6 @@ import {
   Check,
   ChevronDown,
   FolderPlus,
-  FolderUp,
   LayoutGrid,
   List,
   RefreshCw,
@@ -23,12 +22,6 @@ import {
 
 import { Breadcrumbs } from "@/components/files/breadcrumbs";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -46,7 +39,6 @@ interface FileBrowserToolbarProps {
   canGoBack: boolean;
   onCreateFolder: () => void;
   onUploadClick: () => void;
-  onUploadFolderClick: () => void;
   onBulkDelete: () => void;
   onBulkReprocess: () => void;
   selectionHasOnlyFiles: boolean;
@@ -78,7 +70,6 @@ export function FileBrowserToolbar({
   canGoBack,
   onCreateFolder,
   onUploadClick,
-  onUploadFolderClick,
   onBulkDelete,
   onBulkReprocess,
   selectionHasOnlyFiles,
@@ -265,32 +256,15 @@ export function FileBrowserToolbar({
               <FolderPlus className="mr-1 h-3.5 w-3.5" />
               New folder
             </Button>
-            {/* One Upload button. A browser picker opens either files or a folder,
-                never both, so it offers the two; dropping accepts both at once,
-                and .zip/.tar archives unpack into folders. */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 text-[12px]">
-                  <Upload className="mr-1 h-3.5 w-3.5" />
-                  Upload
-                  <ChevronDown className="ml-0.5 h-3 w-3 opacity-60" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem onSelect={onUploadClick}>
-                  <Upload className="mr-2 h-3.5 w-3.5" />
-                  Files…
-                  <span className="ml-auto text-[11px] text-muted-foreground">incl. .zip</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onUploadFolderClick}>
-                  <FolderUp className="mr-2 h-3.5 w-3.5" />
-                  Folder…
-                </DropdownMenuItem>
-                <p className="px-2 pb-1.5 pt-1 text-[11px] text-muted-foreground">
-                  Or drop files and folders anywhere
-                </p>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onUploadClick}
+              className="h-7 text-[12px]"
+            >
+              <Upload className="mr-1 h-3.5 w-3.5" />
+              Upload
+            </Button>
           </>
         )}
       </div>

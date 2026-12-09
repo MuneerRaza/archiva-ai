@@ -55,6 +55,32 @@ function readDirectoryFiles(
   });
 }
 
+/**
+ * Every file in a drop, with folder paths kept (webkitRelativePath).
+ * Reads the DataTransfer synchronously first: it's emptied as soon as the
+ * drop handler awaits anything.
+ */
+export async function filesFromDrop(dt: DataTransfer): Promise<File[]> {
+  const items = Array.from(dt.items ?? []);
+  const looseFiles: File[] = [];
+  const folders: FileSystemDirectoryEntry[] = [];
+  if (items.length > 0) {
+    for (const item of items) {
+      const entry = item.webkitGetAsEntry?.();
+      if (entry?.isDirectory) {
+        folders.push(entry as FileSystemDirectoryEntry);
+      } else {
+        const file = item.getAsFile();
+        if (file) looseFiles.push(file);
+      }
+    }
+  } else {
+    looseFiles.push(...Array.from(dt.files));
+  }
+  const folderFiles = (await Promise.all(folders.map((dir) => readDirectoryFiles(dir, dir.name)))).flat();
+  return [...looseFiles, ...folderFiles];
+}
+
 export function DropZone({ workspaceId, children }: DropZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const { currentFolderId } = useFileBrowserStore();
@@ -87,29 +113,7 @@ export function DropZone({ workspaceId, children }: DropZoneProps) {
       setIsDragging(false);
       dragCounter.current = 0;
 
-      // Read everything the drop holds synchronously first: the DataTransfer
-      // is emptied as soon as this handler awaits anything.
-      const items = Array.from(e.dataTransfer.items ?? []);
-      const looseFiles: File[] = [];
-      const folders: FileSystemDirectoryEntry[] = [];
-      if (items.length > 0) {
-        for (const item of items) {
-          const entry = item.webkitGetAsEntry?.();
-          if (entry?.isDirectory) {
-            folders.push(entry as FileSystemDirectoryEntry);
-          } else {
-            const file = item.getAsFile();
-            if (file) looseFiles.push(file);
-          }
-        }
-      } else {
-        looseFiles.push(...Array.from(e.dataTransfer.files));
-      }
-
-      const folderFiles = (
-        await Promise.all(folders.map((dir) => readDirectoryFiles(dir, dir.name)))
-      ).flat();
-      const all = [...looseFiles, ...folderFiles];
+      const all = await filesFromDrop(e.dataTransfer);
       if (all.length > 0) uploader.mutate(all);
     },
     [uploader],
