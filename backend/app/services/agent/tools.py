@@ -591,6 +591,7 @@ def _to_value(cell: Any) -> Any:
 
 def _run_sql(tables: list[asyncpg.Record], sql: str, max_rows: int) -> str:
     db = sqlite3.connect(":memory:")
+    schema: list[str] = []
     try:
         for t in tables:
             headers = (
@@ -599,12 +600,18 @@ def _run_sql(tables: list[asyncpg.Record], sql: str, max_rows: int) -> str:
             rows = json.loads(t["rows"]) if isinstance(t["rows"], str) else (t["rows"] or [])
             cols = _sql_columns(headers)
             name = f"t{t['table_index'] + 1}"
+            schema.append(f"{name}({', '.join(cols)})")
             db.execute(f"CREATE TABLE {name} ({', '.join(f'{c!r}' for c in cols)})")
             width = len(cols)
             db.executemany(
                 f"INSERT INTO {name} VALUES ({', '.join('?' * width)})",
                 [[_to_value(c) for c in (list(r) + [None] * width)[:width]] for r in rows],
             )
+
+        # SQLite treats an unknown "double-quoted" name as a string literal, so a
+        # wrong column silently matches nothing. Make it an error instead.
+        if hasattr(db, "setconfig"):
+            db.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
 
         # Read-only from here on, and stop runaway queries.
         def authorizer(action: int, *_: Any) -> int:
@@ -623,7 +630,7 @@ def _run_sql(tables: list[asyncpg.Record], sql: str, max_rows: int) -> str:
         names = [d[0] for d in cur.description or []]
         result = cur.fetchmany(max_rows + 1)
     except sqlite3.Error as exc:
-        return f"SQL error: {exc}. Tables are t1, t2, … with the columns shown by outline."
+        return f"SQL error: {exc}. Tables: {'; '.join(schema)}. Use these column names, unquoted."
     finally:
         db.close()
 

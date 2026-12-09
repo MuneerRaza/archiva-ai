@@ -202,3 +202,9 @@ async def test_read_page_on_unpaged_text(
 )
 async def test_calculate(expr: str, expected: str) -> None:
     assert expected in await T.calculate(SimpleNamespace(deps=None), expr)
+
+
+async def test_query_table_unknown_quoted_column_is_an_error(ws: SimpleNamespace) -> None:
+    """A wrong "Quoted Column" must not silently match nothing."""
+    out = await T.query_table(ws, "/Finance/spend.xlsx", "SELECT * FROM t1 WHERE \"Supplier name\" = 'Halden'")
+    assert "SQL error" in out and "t1(supplier, total)" in out
