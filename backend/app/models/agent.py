@@ -66,9 +66,19 @@ class StatusEvent(BaseModel):
     text: str
 
 
+class TurnUsage(BaseModel):
+    """What one answer cost: model requests, tool calls and tokens."""
+
+    requests: int = 0
+    tool_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
 class DoneEvent(BaseModel):
     session_id: str
     message_id: str | None = None
+    usage: TurnUsage | None = None
 
 
 class ErrorEvent(BaseModel):

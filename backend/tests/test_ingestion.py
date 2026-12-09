@@ -55,6 +55,10 @@ async def test_profile_normalizes_output() -> None:
     p = await llm_steps.profile("Invoice INV-1 total 42 USD " * 3, model, "inv.pdf", ["Finance"], [])
     assert p is not None
     assert p.category == "Finance"
+    hr = await llm_steps.profile("Policy text about leave and benefits " * 3,
+                                 TestModel(custom_output_args={"overview": "x", "category": "HR", "tags": [],
+                                                               "document_type": "policy"}), "p.docx", [], [])
+    assert hr is not None and hr.category == "HR"
     assert p.tags == ["invoices", "q3 2026", "a", "b", "c", "d"]
     assert llm_steps._normalize_tag("#Service-Agreement") == "service agreement"
     assert len(p.people) == 10

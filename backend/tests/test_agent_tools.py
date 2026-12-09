@@ -184,3 +184,21 @@ async def test_read_page_on_unpaged_text(
     await _add_file(db, tenants[0], "notes.txt", "text/plain", "line one\nline two")
     out = await T.read(ws, "/notes.txt", page=1)
     assert "1│line one" in out and "no page" not in out
+
+
+@pytest.mark.parametrize(
+    ("expr", "expected"),
+    [
+        ("3150.75 + 5600.25 + 2049", "= 10,800"),
+        ("0.1 + 0.2", "= 0.3"),
+        ("round(10/3, 2)", "= 3.33"),
+        ("1,234.5 * 2", "= 2,469"),
+        ("$230,000 - $141,500", "= 88,500"),
+        ("sum(1, 2, 3.5)", "= 6.5"),
+        ("__import__('os')", "Can't calculate"),
+        ("2**10000", "Can't calculate"),
+        ("1/0", "Can't calculate"),
+    ],
+)
+async def test_calculate(expr: str, expected: str) -> None:
+    assert expected in await T.calculate(SimpleNamespace(deps=None), expr)

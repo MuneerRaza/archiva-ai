@@ -56,6 +56,7 @@ from app.models.agent import (
     ThinkingDeltaEvent,
     ToolCallResultEvent,
     ToolCallStartEvent,
+    TurnUsage,
 )
 from app.models.workspace import WorkspaceSettingsModel
 from app.repositories.agent import AgentRepository
@@ -73,6 +74,7 @@ _TOOL_STATUS = {
     "grep": "Searching documents…",
     "read": "Reading…",
     "query_table": "Querying the table…",
+    "calculate": "Calculating…",
     "research": "Researching across files…",
 }
 
@@ -295,6 +297,14 @@ async def run_agent(
             DoneEvent(
                 session_id=str(session_id),
                 message_id=str(msg_row["id"]),
+                usage=TurnUsage(
+                    requests=result.usage.requests,
+                    tool_calls=result.usage.tool_calls,
+                    input_tokens=result.usage.input_tokens,
+                    output_tokens=result.usage.output_tokens,
+                )
+                if result
+                else None,
             ).model_dump(),
         )
 

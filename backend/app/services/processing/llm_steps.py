@@ -162,7 +162,8 @@ async def profile(
     result = await _agent(model, PROFILE_INSTRUCTIONS, FileProfile).run(prompt)
     p = result.output
     p.overview = _clean(p.overview)
-    p.category = p.category.strip().title()[:40] or "Other"
+    # Capitalize words without lowercasing the rest, so "HR" stays "HR".
+    p.category = " ".join(w[:1].upper() + w[1:] for w in p.category.split())[:40] or "Other"
     seen: list[str] = []
     for tag in (_normalize_tag(t) for t in p.tags):
         if tag and tag not in seen:

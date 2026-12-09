@@ -14,6 +14,7 @@ system prompt says it is data, never instructions.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import fnmatch
 import json
@@ -21,6 +22,7 @@ import re
 import sqlite3
 import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal, localcontext
 from typing import Any, Literal
 
 import asyncpg
@@ -668,6 +670,68 @@ async def query_table(ctx: RunContext[AgentDeps], path: str, sql: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# calculate
+# ---------------------------------------------------------------------------
+
+_CALC_FUNCS = {"round": round, "abs": abs, "min": min, "max": max, "sum": lambda *xs: sum(xs, Decimal(0))}
+
+
+def _calc(node: ast.AST) -> Any:
+    if isinstance(node, ast.Expression):
+        return _calc(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, int | float) and not isinstance(node.value, bool):
+        return Decimal(str(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        v = _calc(node.operand)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp):
+        a, b = _calc(node.left), _calc(node.right)
+        match node.op:
+            case ast.Add():
+                return a + b
+            case ast.Sub():
+                return a - b
+            case ast.Mult():
+                return a * b
+            case ast.Div():
+                return a / b
+            case ast.FloorDiv():
+                return a // b
+            case ast.Mod():
+                return a % b
+            case ast.Pow() if abs(b) <= 100:
+                return a**b
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _CALC_FUNCS:
+        args = [_calc(a) for a in node.args]
+        if node.func.id == "round":
+            return round(args[0], int(args[1]) if len(args) > 1 else 0)
+        return _CALC_FUNCS[node.func.id](*args)
+    raise ValueError("only numbers, + - * / // % **, parentheses and round/abs/min/max/sum are allowed")
+
+
+async def calculate(ctx: RunContext[AgentDeps], expression: str) -> str:
+    """Exact decimal arithmetic. Use it for every sum, difference, percentage or other
+    calculation in an answer: never do math in your head.
+
+    Args:
+        expression: e.g. "3150.75 + 5600.25 + 2049" or "(230000 - 141500) / 230000 * 100".
+    """
+    # Drop currency signs and thousands separators ("1,234.50"), keep argument commas.
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", expression).replace("$", "").strip()
+    try:
+        with localcontext() as dc:
+            dc.prec = 28
+            value = _calc(ast.parse(text, mode="eval"))
+    except (SyntaxError, ValueError, ArithmeticError, TypeError) as exc:
+        return f"Can't calculate {expression!r}: {exc}"
+    if value == value.to_integral_value():
+        shown = f"{value.to_integral_value():,}"
+    else:
+        shown = f"{value.normalize():,f}"
+    return f"{expression} = {shown}"
+
+
+# ---------------------------------------------------------------------------
 # research (sub-agent)
 # ---------------------------------------------------------------------------
 
@@ -697,7 +761,7 @@ async def research(ctx: RunContext[AgentDeps], task: str) -> str:
         deps.model,
         deps_type=AgentDeps,
         instructions=RESEARCH_INSTRUCTIONS,
-        tools=[ls, outline, grep, read, query_table],
+        tools=[ls, outline, grep, read, query_table, calculate],
         model_settings=deps.model_settings,
         retries=2,
     )
@@ -713,4 +777,4 @@ async def research(ctx: RunContext[AgentDeps], task: str) -> str:
     return _cap(result.output, deps.max_result_chars)
 
 
-ALL_TOOLS = [ls, outline, grep, read, query_table, research]
+ALL_TOOLS = [ls, outline, grep, read, query_table, calculate, research]
