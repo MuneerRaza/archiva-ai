@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -13,7 +13,9 @@ import {
   Info,
   Layers,
   List,
+  Loader2,
   Mic,
+  RotateCw,
   Tag,
   Trash2,
   Type,
@@ -24,7 +26,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FileStatusBadge } from "@/components/files/file-status-badge";
 import { TagManager } from "@/components/files/tag-manager";
 import { BlockedImage } from "@/components/chat/message-bubble";
-import { useClearArtifacts } from "@/lib/queries/file-detail";
+import { useClearArtifacts, useGenerateSummary } from "@/lib/queries/file-detail";
+import { useWorkspace } from "@/lib/queries/workspaces";
+import { cn } from "@/lib/utils";
 import type { FileDetail } from "@/types/models";
 import type { NavigateTarget } from "@/components/files/file-detail-view";
 
@@ -50,12 +54,98 @@ function formatDate(dateStr: string): string {
   });
 }
 
+function SummaryPanel({
+  workspaceId,
+  fileId,
+  summary,
+  autoGenerate,
+  onDelete,
+  deleting,
+}: {
+  workspaceId: string;
+  fileId: string;
+  summary: string | null;
+  autoGenerate: boolean;
+  onDelete: () => void;
+  deleting: boolean;
+}) {
+  const generate = useGenerateSummary(workspaceId, fileId);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (autoGenerate && !summary && !asked.current) {
+      asked.current = true;
+      generate.mutate();
+    }
+  }, [autoGenerate, summary, generate]);
+
+  const tooShort = generate.isSuccess && !generate.data?.data.summary;
+  const error = generate.error instanceof Error ? generate.error.message : null;
+
+  return (
+    <>
+      <div className="flex items-center justify-between px-4 pt-3">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Summary</span>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground/60"
+            onClick={() => generate.mutate()}
+            disabled={generate.isPending}
+            title={summary ? "Write the summary again" : "Write a summary"}
+          >
+            <RotateCw className={cn("h-3 w-3", generate.isPending && "animate-spin")} />
+          </Button>
+          {summary && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 text-muted-foreground/50 hover:text-destructive"
+              onClick={onDelete}
+              disabled={deleting}
+              title="Delete summary"
+            >
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {summary && !generate.isPending ? (
+        <div className="p-4 pt-2 prose prose-invert prose-sm max-w-none prose-p:text-[13px] prose-p:leading-relaxed prose-p:text-foreground/70 prose-headings:text-foreground/90 prose-strong:text-foreground/80 prose-li:text-[13px] prose-li:text-foreground/70">
+          <Markdown remarkPlugins={[remarkGfm]} components={{ img: BlockedImage }}>{stripThinkingTags(summary)}</Markdown>
+        </div>
+      ) : (
+        <div className="space-y-3 p-4 pt-2 text-[13px]">
+          {generate.isPending ? (
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Writing the summary…
+            </p>
+          ) : tooShort ? (
+            <p className="text-muted-foreground">This file is too short to need a summary.</p>
+          ) : error ? (
+            <p className="text-red-400">{error}</p>
+          ) : (
+            <Button size="sm" onClick={() => generate.mutate()}>
+              Write a summary
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetailSidebarProps) {
   const { file, content, tags } = detail;
   const [activeTab, setActiveTab] = useState("info");
   const clearArtifacts = useClearArtifacts(file.workspace_id, file.id);
 
   const hasSummary = !!content?.summary;
+  const { data: workspace } = useWorkspace(file.workspace_id);
+  const summaryMode = workspace?.settings?.ingestion?.summary_mode ?? "on_demand";
+  // The Summary tab shows for any file with text unless summaries are off;
+  // "On demand" writes the summary the first time the tab is opened.
+  const canSummarize = summaryMode !== "off" && !!content?.raw_text?.trim();
   const hasStructure = !!content?.structure;
   const hasOverview = !!content?.overview;
   const isAudioVideo = file.mime_type.startsWith("audio/") || file.mime_type.startsWith("video/");
@@ -68,7 +158,7 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
   if (hasTranscript) {
     tabs.push({ value: "transcript", label: "Transcript", icon: <Mic className="h-3 w-3" /> });
   }
-  if (hasSummary) {
+  if (hasSummary || canSummarize) {
     tabs.push({ value: "summary", label: "Summary", icon: <FileText className="h-3 w-3" /> });
   }
   if (hasStructure) {
@@ -221,25 +311,17 @@ export function FileDetailSidebar({ detail, downloadUrl, onNavigate }: FileDetai
           </TabsContent>
         )}
 
-        {/* Summary tab — rendered as markdown */}
-        {hasSummary && (
+        {/* Summary tab: shows the summary, or writes it on first open ("On demand") */}
+        {(hasSummary || canSummarize) && (
           <TabsContent value="summary" className="min-h-0 overflow-y-auto">
-            <div className="flex items-center justify-between px-4 pt-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Summary</span>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-6 w-6 text-muted-foreground/50 hover:text-destructive"
-                onClick={() => clearArtifacts.mutate(["summary"])}
-                disabled={clearArtifacts.isPending}
-                title="Delete summary"
-              >
-                <Trash2 className="h-3 w-3" />
-              </Button>
-            </div>
-            <div className="p-4 pt-2 prose prose-invert prose-sm max-w-none prose-p:text-[13px] prose-p:leading-relaxed prose-p:text-foreground/70 prose-headings:text-foreground/90 prose-strong:text-foreground/80 prose-li:text-[13px] prose-li:text-foreground/70">
-              <Markdown remarkPlugins={[remarkGfm]} components={{ img: BlockedImage }}>{stripThinkingTags(content!.summary!)}</Markdown>
-            </div>
+            <SummaryPanel
+              workspaceId={file.workspace_id}
+              fileId={file.id}
+              summary={content?.summary ?? null}
+              autoGenerate={summaryMode === "on_demand" && resolvedTab === "summary"}
+              onDelete={() => clearArtifacts.mutate(["summary"])}
+              deleting={clearArtifacts.isPending}
+            />
           </TabsContent>
         )}
 

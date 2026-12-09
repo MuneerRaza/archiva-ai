@@ -79,9 +79,17 @@ class VideoSettings(BaseModel):
 # Top-level settings — model_id references into ai_models table
 # ---------------------------------------------------------------------------
 
+class SummaryMode(StrEnum):
+    OFF = "off"
+    ON_UPLOAD = "on_upload"
+    # Made when someone opens the file's Summary tab: no AI calls for files
+    # nobody reads, which matters most on free-tier quotas.
+    ON_DEMAND = "on_demand"
+
+
 class IngestionSettings(BaseModel):
     auto_ingest: bool = True
-    reprocess_on_update: bool = True
+    summary_mode: SummaryMode = SummaryMode.ON_DEMAND
     summary_model_id: str | None = None
     overview_model_id: str | None = None
     vision_model_id: str | None = None
@@ -103,6 +111,7 @@ class IngestionSettings(BaseModel):
     def _strip_legacy_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
             data.pop("processing_llm", None)
+            data.pop("reprocess_on_update", None)  # removed: nothing ever used it
         return data
 
 

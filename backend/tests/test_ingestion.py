@@ -142,3 +142,22 @@ async def test_ocr_fills_scanned_pages(tmp_path: Path) -> None:
     pages = result.raw_text.split(PAGE_BREAK)
     assert "real text layer" in pages[0] and pages[1] == "SCANNED TEXT FROM PAGE"
     assert steps == {"ocr": "completed"}
+
+
+def test_summary_mode_controls_upload_summaries() -> None:
+    from app.models.workspace import FileCategory, IngestionSettings, SummaryMode
+    from app.services.processing.pipeline import ProcessingPipeline
+
+    decide = ProcessingPipeline._resolve_steps
+    for mode, expected in ((SummaryMode.ON_UPLOAD, True), (SummaryMode.ON_DEMAND, False), (SummaryMode.OFF, False)):
+        s = IngestionSettings(summary_mode=mode)
+        assert decide(s, FileCategory.DOCUMENT, None).want_summary is expected
+    # An explicit reprocess of the summary step still runs it.
+    assert decide(IngestionSettings(summary_mode=SummaryMode.OFF), FileCategory.DOCUMENT, ["summary"]).want_summary
+
+
+def test_old_settings_still_load() -> None:
+    from app.models.workspace import IngestionSettings, SummaryMode
+
+    s = IngestionSettings.model_validate({"reprocess_on_update": True, "auto_ingest": False})
+    assert s.summary_mode == SummaryMode.ON_DEMAND and not s.auto_ingest

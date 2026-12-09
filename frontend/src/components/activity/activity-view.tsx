@@ -17,6 +17,7 @@ import { explainError } from "@/components/files/file-status-badge";
 import { ReprocessDialog } from "@/components/files/reprocess-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getFileIcon } from "@/lib/file-icons";
 import { useProcessingHistory, useReprocess } from "@/lib/queries/processing";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,40 @@ import { useUploadStore } from "@/stores/upload-store";
 import type { ProcessingJob } from "@/types/models";
 
 type Filter = "all" | "failed" | "active" | "done";
+type GroupBy = "status" | "folder" | "date" | "type" | "none";
+type TypeFilter = "all" | "pdf" | "word" | "sheet" | "text" | "image" | "audio" | "video" | "other";
+type TimeFilter = "any" | "today" | "7d" | "30d";
+
+const TYPE_LABELS: Record<TypeFilter, string> = {
+  all: "All types", pdf: "PDF", word: "Word", sheet: "Spreadsheets", text: "Text & code",
+  image: "Images", audio: "Audio", video: "Video", other: "Other",
+};
+
+function fileType(job: ProcessingJob): Exclude<TypeFilter, "all"> {
+  const mime = job.file_mime_type ?? "";
+  const name = (job.file_name ?? "").toLowerCase();
+  if (mime === "application/pdf") return "pdf";
+  if (mime.includes("word") || /\.docx?$/.test(name)) return "word";
+  if (mime.includes("sheet") || mime.includes("excel") || /\.(xlsx?|csv)$/.test(name)) return "sheet";
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("text/") || /\.(md|json|py|js|ts|ya?ml)$/.test(name)) return "text";
+  return "other";
+}
+
+function dayLabel(dateStr: string): string {
+  const d = new Date(dateStr);
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((start(new Date()) - start(d)) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
+  return d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+}
+
+const STATUS_ORDER = { failed: 0, active: 1, done: 2 } as const;
+const STATUS_TITLES = { failed: "Needs attention", active: "In progress", done: "Done" } as const;
 
 const STEP_LABELS: Record<string, string> = {
   extraction: "Text",
@@ -42,10 +77,13 @@ function bucket(job: ProcessingJob): Exclude<Filter, "all"> {
 }
 
 export function ActivityView({ workspaceId }: { workspaceId: string }) {
-  const { data: jobs = [], isLoading, refetch, isFetching } = useProcessingHistory(workspaceId);
+  const { data: jobs = [], isLoading, refetch, isFetching, dataUpdatedAt: now } = useProcessingHistory(workspaceId);
   const highlight = useSearchParams().get("file");
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [groupBy, setGroupBy] = useState<GroupBy>("status");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>("any");
   const [reprocess, setReprocess] = useState<ProcessingJob | null>(null);
 
   const uploadTotal = useUploadStore((s) => s.total);
@@ -61,18 +99,46 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
+    // `now` is when the data last refreshed (every few seconds), not render time.
+    const since = { any: 0, today: new Date(now).setHours(0, 0, 0, 0), "7d": now - 7 * 86400000, "30d": now - 30 * 86400000 }[timeFilter];
     return jobs.filter(
       (j) =>
         (filter === "all" || bucket(j) === filter) &&
+        (typeFilter === "all" || fileType(j) === typeFilter) &&
+        new Date(j.created_at).getTime() >= since &&
         (!q || `${j.folder_path ?? ""}/${j.file_name ?? ""}`.toLowerCase().includes(q)),
     );
-  }, [jobs, filter, query]);
+  }, [jobs, filter, query, typeFilter, timeFilter, now]);
 
-  const sections: { key: Exclude<Filter, "all">; title: string }[] = [
-    { key: "failed", title: "Needs attention" },
-    { key: "active", title: "In progress" },
-    { key: "done", title: "Done" },
-  ];
+  // Groups in display order; rows inside stay newest first.
+  const groups = useMemo(() => {
+    if (groupBy === "none") return [{ key: "all", title: "", rows: visible }];
+    const keyOf = (j: ProcessingJob): [string, string, string | number] => {
+      switch (groupBy) {
+        case "status": {
+          const b = bucket(j);
+          return [b, STATUS_TITLES[b], STATUS_ORDER[b]];
+        }
+        case "folder":
+          return [j.folder_path ?? "/", j.folder_path || "Home", (j.folder_path ?? "").toLowerCase()];
+        case "date": {
+          const label = dayLabel(j.created_at);
+          return [label, label, -new Date(new Date(j.created_at).toDateString()).getTime()];
+        }
+        case "type": {
+          const t = fileType(j);
+          return [t, TYPE_LABELS[t], TYPE_LABELS[t]];
+        }
+      }
+    };
+    const map = new Map<string, { key: string; title: string; order: string | number; rows: ProcessingJob[] }>();
+    for (const j of visible) {
+      const [key, title, order] = keyOf(j);
+      if (!map.has(key)) map.set(key, { key, title, order, rows: [] });
+      map.get(key)!.rows.push(j);
+    }
+    return [...map.values()].sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+  }, [visible, groupBy]);
 
   useEffect(() => {
     if (!highlight || !jobs.length) return;
@@ -111,7 +177,43 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
             <span className="tabular-nums opacity-70">{n}</span>
           </button>
         ))}
-        <div className="relative ml-auto w-full max-w-xs sm:w-64">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as TypeFilter)}>
+            <SelectTrigger size="sm" className="h-8 w-[130px] text-[12px]" aria-label="File type">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(Object.keys(TYPE_LABELS) as TypeFilter[]).map((t) => (
+                <SelectItem key={t} value={t}>{TYPE_LABELS[t]}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={timeFilter} onValueChange={(v) => setTimeFilter(v as TimeFilter)}>
+            <SelectTrigger size="sm" className="h-8 w-[120px] text-[12px]" aria-label="Time">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="any">Any time</SelectItem>
+              <SelectItem value="today">Today</SelectItem>
+              <SelectItem value="7d">Last 7 days</SelectItem>
+              <SelectItem value="30d">Last 30 days</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
+            <SelectTrigger size="sm" className="h-8 w-[150px] text-[12px]" aria-label="Group by">
+              <span className="text-muted-foreground">Group:</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="status">Status</SelectItem>
+              <SelectItem value="folder">Folder</SelectItem>
+              <SelectItem value="date">Date</SelectItem>
+              <SelectItem value="type">File type</SelectItem>
+              <SelectItem value="none">None</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="relative w-full sm:w-56">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files or folders" className="h-8 pl-8 text-[13px]" />
         </div>
@@ -133,15 +235,15 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
             {jobs.length === 0 ? "Nothing processed yet. Upload files and their progress shows here." : "Nothing matches."}
           </div>
         ) : (
-          sections.map(({ key, title }) => {
-            const rows = visible.filter((j) => bucket(j) === key);
-            if (!rows.length) return null;
+          groups.map(({ key, title, rows }) => {
             return (
               <section key={key}>
-                <h2 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--overlay-6)] bg-background/95 px-4 py-2 text-[12px] font-medium text-muted-foreground backdrop-blur">
-                  {title}
-                  <span className="tabular-nums">{rows.length}</span>
-                </h2>
+                {title && (
+                  <h2 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--overlay-6)] bg-background/95 px-4 py-2 text-[12px] font-medium text-muted-foreground backdrop-blur">
+                    {title}
+                    <span className="tabular-nums">{rows.length}</span>
+                  </h2>
+                )}
                 <ul>
                   {rows.map((job) => (
                     <JobRow

@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.deps import DbConn, VerifiedWorkspaceId
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.processing import ProcessingJobResponse
 from app.models.responses import DataResponse, ListResponse, Pagination
 from app.repositories.processing import ProcessingRepository
@@ -24,6 +24,56 @@ from app.services.processing.events import (
 )
 
 router = APIRouter(tags=["processing"])
+
+
+class SummaryResponse(BaseModel):
+    summary: str
+
+
+@router.post(
+    "/workspaces/{workspace_id}/files/{file_id}/summary",
+    response_model=DataResponse[SummaryResponse],
+)
+async def generate_summary(
+    workspace_id: VerifiedWorkspaceId,
+    file_id: uuid.UUID,
+    conn: DbConn,
+) -> DataResponse[SummaryResponse]:
+    """Make (or remake) a file's summary now: the "On demand" summary mode."""
+    from app.models.workspace import SummaryMode, WorkspaceSettingsModel
+    from app.repositories.ai_model import AIModelRepository
+    from app.services.ai.models import model_from_row
+    from app.services.processing import llm_steps
+
+    raw = await conn.fetchval("SELECT settings FROM workspaces WHERE id = $1", workspace_id)
+    ingestion = WorkspaceSettingsModel.model_validate(json.loads(raw) if isinstance(raw, str) else raw or {}).ingestion
+    if ingestion.summary_mode == SummaryMode.OFF:
+        raise ConflictError("Summaries are turned off for this workspace")
+    if not ingestion.summary_model_id:
+        raise ValidationError("Set a summary model in Settings > Ingestion first")
+
+    text = await conn.fetchval(
+        """
+        SELECT fc.raw_text FROM file_contents fc JOIN files f ON f.id = fc.file_id
+        WHERE fc.file_id = $1 AND f.workspace_id = $2
+        """,
+        file_id,
+        workspace_id,
+    )
+    if not text or not text.strip():
+        raise NotFoundError("Text to summarize for file", str(file_id))
+    row = await AIModelRepository(conn).get_for_file(uuid.UUID(ingestion.summary_model_id), file_id)
+    if not row:
+        raise ValidationError("The summary model in Settings no longer exists")
+
+    summary = await llm_steps.summarize(
+        text.replace("\f", ""),
+        model_from_row(row),
+        length=ingestion.summary_length.value,
+        custom_instructions=ingestion.summary_instructions,
+    )
+    await ProcessingRepository(conn).upsert_file_content(file_id=file_id, summary=summary)
+    return DataResponse(data=SummaryResponse(summary=summary))
 
 
 @router.get(

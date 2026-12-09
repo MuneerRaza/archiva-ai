@@ -54,3 +54,15 @@ export function useClearArtifacts(workspaceId: string, fileId: string) {
     },
   });
 }
+
+/** Write (or rewrite) a file's summary now: the "On demand" summary mode. */
+export function useGenerateSummary(workspaceId: string, fileId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<DataResponse<{ summary: string }>>(`/workspaces/${workspaceId}/files/${fileId}/summary`, {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["file-detail", workspaceId, fileId] });
+    },
+  });
+}

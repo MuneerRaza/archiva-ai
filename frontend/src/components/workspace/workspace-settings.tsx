@@ -94,7 +94,7 @@ const LANGUAGES = [
 const DEFAULT_SETTINGS: WorkspaceSettingsType = {
   ingestion: {
     auto_ingest: true,
-    reprocess_on_update: true,
+    summary_mode: "on_demand",
     summary_model_id: null,
     overview_model_id: null,
     vision_model_id: null,
@@ -956,7 +956,7 @@ function IngestionSection({
       </div>
 
       {/* Global toggles */}
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <div className="flex items-center justify-between rounded-lg border border-[var(--overlay-8)] bg-card p-4">
           <div className="space-y-0.5">
             <p className="text-[14px] font-medium">Auto-ingest</p>
@@ -967,18 +967,6 @@ function IngestionSection({
           <Switch
             checked={ingestion.auto_ingest}
             onCheckedChange={(v) => updateIngestion({ auto_ingest: v })}
-          />
-        </div>
-        <div className="flex items-center justify-between rounded-lg border border-[var(--overlay-8)] bg-card p-4">
-          <div className="space-y-0.5">
-            <p className="text-[14px] font-medium">Reprocess on update</p>
-            <p className="text-[12px] text-muted-foreground">
-              Re-run when a file is replaced
-            </p>
-          </div>
-          <Switch
-            checked={ingestion.reprocess_on_update}
-            onCheckedChange={(v) => updateIngestion({ reprocess_on_update: v })}
           />
         </div>
       </div>
@@ -1016,6 +1004,33 @@ function IngestionSection({
           <p className="text-[14px] font-medium">Summary Settings</p>
           <p className="text-[12px] text-muted-foreground">
             Configure summary length and custom instructions.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label className="text-[13px]">Summaries</Label>
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { value: "off", label: "Off", desc: "Never write summaries" },
+              { value: "on_upload", label: "On upload", desc: "For every file as it's processed" },
+              { value: "on_demand", label: "On demand", desc: "When you open a file's Summary tab" },
+            ] as const).map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => updateIngestion({ summary_mode: opt.value })}
+                className={cn(
+                  "rounded-lg border px-3 py-2 text-left transition-colors",
+                  ingestion.summary_mode === opt.value
+                    ? "border-primary/50 bg-primary/5"
+                    : "border-[var(--overlay-8)] hover:border-[var(--overlay-15)]",
+                )}
+              >
+                <p className="text-[12px] font-medium">{opt.label}</p>
+                <p className="text-[11px] text-muted-foreground">{opt.desc}</p>
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            On demand saves AI calls: summaries are only written for files someone reads.
           </p>
         </div>
         <div className="space-y-2">
@@ -1093,8 +1108,8 @@ function IngestionSection({
               onCheckedChange={(v) =>
                 updateIngestion({ document: { ...ingestion.document, summary: v } })
               }
-              disabled={!hasSummaryModel}
-              disabledHint="Configure summary model in AI Models tab"
+              disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
+              disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
             />
             <SettingSwitch
               label="Structure extraction"
@@ -1141,8 +1156,8 @@ function IngestionSection({
             onCheckedChange={(v) =>
               updateIngestion({ text: { ...ingestion.text, summary: v } })
             }
-            disabled={!hasSummaryModel}
-            disabledHint="Configure summary model in AI Models tab"
+            disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
+            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
           />
         </CategoryCard>
 
@@ -1162,8 +1177,8 @@ function IngestionSection({
             onCheckedChange={(v) =>
               updateIngestion({ spreadsheet: { ...ingestion.spreadsheet, summary: v } })
             }
-            disabled={!hasSummaryModel}
-            disabledHint="Configure summary model in AI Models tab"
+            disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
+            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
           />
           <CategoryHint>Table extraction is always enabled for spreadsheets.</CategoryHint>
         </CategoryCard>
@@ -1216,8 +1231,8 @@ function IngestionSection({
               onCheckedChange={(v) =>
                 updateIngestion({ audio: { ...ingestion.audio, summary: v } })
               }
-              disabled={!hasSummaryModel}
-              disabledHint="Configure summary model in AI Models tab"
+              disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
+              disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
             />
           </div>
         </CategoryCard>
@@ -1260,8 +1275,8 @@ function IngestionSection({
             onCheckedChange={(v) =>
               updateIngestion({ video: { ...ingestion.video, summary: v } })
             }
-            disabled={!hasSummaryModel}
-            disabledHint="Configure summary model in AI Models tab"
+            disabled={!hasSummaryModel || ingestion.summary_mode !== "on_upload"}
+            disabledHint={!hasSummaryModel ? "Configure summary model in AI Models tab" : "Used only when Summaries is set to On upload"}
           />
         </CategoryCard>
       </div>

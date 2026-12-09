@@ -86,7 +86,8 @@ export interface VideoSettings {
 
 export interface IngestionSettings {
   auto_ingest: boolean;
-  reprocess_on_update: boolean;
+  /** off · on_upload · on_demand (written when the Summary tab is opened) */
+  summary_mode: "off" | "on_upload" | "on_demand";
   summary_model_id: string | null;
   overview_model_id: string | null;
   vision_model_id: string | null;
