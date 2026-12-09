@@ -607,7 +607,7 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
               onEditMessage={handleEditMessage}
               onRetryMessage={handleRetryMessage}
               onResendLastMessage={handleResendLastMessage}
-              onSuggestedMessage={handleSend}
+              onSuggestedMessage={agentNotConfigured ? undefined : handleSend}
               isLoadingSession={!!sessionId && (isLoadingSession || sessionData?.data?.id !== sessionId)}
               showServerProcessing={showServerProcessing}
             />
@@ -704,7 +704,7 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
             onEditMessage={handleEditMessage}
             onRetryMessage={handleRetryMessage}
             onResendLastMessage={handleResendLastMessage}
-            onSuggestedMessage={handleSend}
+            onSuggestedMessage={agentNotConfigured ? undefined : handleSend}
             isLoadingSession={!!sessionId && (isLoadingSession || sessionData?.data?.id !== sessionId)}
             showServerProcessing={showServerProcessing}
           />

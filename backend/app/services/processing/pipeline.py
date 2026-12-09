@@ -309,14 +309,14 @@ class ProcessingPipeline:
     ) -> str | None:
         """Transcribe an audio/video file and store the transcript as its text."""
         if not ingestion.transcription_model_id:
-            steps[ProcessingStep.TRANSCRIPTION] = "skipped"
+            steps[ProcessingStep.TRANSCRIPTION] = "skipped: set a transcription model"
             return None
         try:
             row = await AIModelRepository(self._conn).get_for_file(
                 uuid.UUID(ingestion.transcription_model_id), file_id,
             )
             if not row:
-                steps[ProcessingStep.TRANSCRIPTION] = "skipped"
+                steps[ProcessingStep.TRANSCRIPTION] = "skipped: transcription model not found"
                 return None
 
             from app.services.transcription.factory import get_transcription_provider
@@ -388,7 +388,7 @@ class ProcessingPipeline:
     ) -> str | None:
         found = await self._get_model(ingestion.summary_model_id, file_id)
         if not found or not raw_text or not raw_text.strip():
-            steps[ProcessingStep.SUMMARY] = "skipped"
+            steps[ProcessingStep.SUMMARY] = "skipped: set a summary model" if not found else "skipped: no text"
             return None
         try:
             summary = await llm_steps.summarize(
@@ -424,7 +424,7 @@ class ProcessingPipeline:
         if found and summary_text and len(text) > llm_steps.text_budget(found[0]):
             text = summary_text
         if not found or not text.strip():
-            steps[ProcessingStep.OVERVIEW] = "skipped"
+            steps[ProcessingStep.OVERVIEW] = "skipped: set a summary model" if not found else "skipped: no text"
             return
         try:
             categories, tags = await self._repo.workspace_vocabulary(workspace_id)

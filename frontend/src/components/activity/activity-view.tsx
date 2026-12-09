@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCw, Search, SlidersHorizontal, Upload, X } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Loader2, Minus, RefreshCw, RotateCw, Search, SlidersHorizontal, Upload, X } from "lucide-react";
 
 import { explainError } from "@/components/files/file-status-badge";
 import { ReprocessDialog } from "@/components/files/reprocess-dialog";
@@ -98,6 +98,17 @@ const STEP_LABELS: Record<string, string> = {
   overview: "Organize",
 };
 
+// Longer names for the step list under a file, in pipeline order.
+const STEP_DETAILS: [string, string][] = [
+  ["extraction", "Read text"],
+  ["ocr", "Read scanned pages (OCR)"],
+  ["transcription", "Transcribe audio"],
+  ["description", "Describe image"],
+  ["structure", "Find headings"],
+  ["summary", "Write summary"],
+  ["overview", "Organize (overview, category, tags, key facts)"],
+];
+
 function bucket(job: ProcessingJob): Exclude<Filter, "all"> {
   if (job.status === "failed") return "failed";
   if (job.status === "queued" || job.status === "running") return "active";
@@ -113,6 +124,14 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [timeFilter, setTimeFilter] = useState<TimeFilter>("any");
   const [reprocess, setReprocess] = useState<ProcessingJob | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const toggleGroup = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const uploadItems = useUploadStore((s) => s.items);
   const uploadPhase = useUploadStore((s) => s.folderPhase);
@@ -284,15 +303,23 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
           )
         ) : (
           groups.map(({ key, title, rows }) => {
+            const isCollapsed = collapsed.has(`${groupBy}:${key}`);
             return (
               <section key={key}>
                 {title && (
-                  <h2 className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--overlay-6)] bg-background/95 px-4 py-2 text-[12px] font-medium text-muted-foreground backdrop-blur">
-                    {title}
-                    <span className="tabular-nums">{rows.length}</span>
+                  <h2 className="sticky top-0 z-10 border-b border-[var(--overlay-6)] bg-background/95 backdrop-blur">
+                    <button
+                      onClick={() => toggleGroup(`${groupBy}:${key}`)}
+                      aria-expanded={!isCollapsed}
+                      className="flex w-full items-center gap-2 px-4 py-2 text-left text-[12px] font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      {title}
+                      <span className="tabular-nums">{rows.length}</span>
+                    </button>
                   </h2>
                 )}
-                <ul>
+                {!isCollapsed && <ul>
                   {rows.map((job) => (
                     <JobRow
                       key={job.id}
@@ -302,7 +329,7 @@ export function ActivityView({ workspaceId }: { workspaceId: string }) {
                       onReprocess={() => setReprocess(job)}
                     />
                   ))}
-                </ul>
+                </ul>}
               </section>
             );
           })
@@ -440,6 +467,9 @@ function JobRow({
 }) {
   const retry = useReprocess(workspaceId);
   const kind = bucket(job);
+  // Running files show their steps on their own; others open with the chevron.
+  const [openChoice, setOpenChoice] = useState<boolean | null>(null);
+  const open = openChoice ?? job.status === "running";
   const icon = job.file_mime_type ? getFileIcon(job.file_mime_type) : null;
   const Icon = icon?.icon ?? Clock;
   const steps = Object.entries(job.steps ?? {}).filter(([, v]) => v !== "skipped");
@@ -491,6 +521,17 @@ function JobRow({
           ))}
         {kind !== "active" && <span className="whitespace-nowrap">{timeAgo(job.completed_at ?? job.created_at)}</span>}
         {kind === "done" && duration(job) && <span className="hidden whitespace-nowrap sm:inline">took {duration(job)}</span>}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 w-7 p-0"
+          onClick={() => setOpenChoice(!open)}
+          aria-expanded={open}
+          aria-label={open ? "Hide steps" : "Show steps"}
+          title={open ? "Hide steps" : "Show what was done"}
+        >
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+        </Button>
         {kind === "failed" ? (
           <Button size="sm" variant="outline" className="h-7" disabled={retry.isPending} onClick={() => retry.mutate({ fileId: job.file_id })}>
             <RotateCw className="mr-1 h-3.5 w-3.5" />
@@ -508,13 +549,53 @@ function JobRow({
           </Button>
         ) : null}
       </div>
+      {open && <StepList job={job} />}
     </li>
+  );
+}
+
+function StepList({ job }: { job: ProcessingJob }) {
+  const recorded = job.steps ?? {};
+  const rows = STEP_DETAILS.filter(([key]) => key in recorded);
+  const running = job.status === "running" || job.status === "queued";
+  return (
+    <ul className="col-span-2 col-start-2 mt-1 space-y-1 rounded-md bg-[var(--overlay-3)] px-3 py-2 text-[12px]">
+      {rows.map(([key, label]) => {
+        const value = recorded[key];
+        const [state, ...rest] = value.split(":");
+        const reason = rest.join(":").trim();
+        return (
+          <li key={key} className="flex items-start gap-2">
+            {state === "completed" ? (
+              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-green-500" />
+            ) : state === "failed" ? (
+              <X className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+            ) : (
+              <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className={cn(state === "skipped" && "text-muted-foreground")}>
+              {label}
+              {state === "skipped" && <> · skipped{reason ? `: ${reason}` : ""}</>}
+              {state === "failed" && reason && <span className="text-red-400"> · {explainError(reason)}</span>}
+            </span>
+          </li>
+        );
+      })}
+      {running && (
+        <li className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+          {job.status === "queued" ? "Waiting for its turn" : "Working on the next step…"}
+        </li>
+      )}
+      {!running && rows.length === 0 && <li className="text-muted-foreground">No steps recorded.</li>}
+    </ul>
   );
 }
 
 function duration(job: ProcessingJob): string | null {
   if (!job.started_at || !job.completed_at) return null;
   const s = Math.max(0, (new Date(job.completed_at).getTime() - new Date(job.started_at).getTime()) / 1000);
+  if (s < 1) return "under 1s";
   return s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 }
 

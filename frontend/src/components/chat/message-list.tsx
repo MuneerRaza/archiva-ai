@@ -140,7 +140,8 @@ export function MessageList({
             <button
               key={s.text}
               onClick={() => onSuggestedMessage?.(s.text)}
-              className="flex items-start gap-2.5 rounded-xl border border-[var(--overlay-8)] bg-[var(--overlay-2)] px-3 py-3 text-left text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:bg-[var(--overlay-4)] hover:text-foreground"
+              disabled={!onSuggestedMessage}
+              className="flex items-start gap-2.5 rounded-xl border border-[var(--overlay-8)] bg-[var(--overlay-2)] px-3 py-3 text-left text-xs text-muted-foreground transition-colors enabled:hover:border-primary/30 enabled:hover:bg-[var(--overlay-4)] enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               <s.icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/60" />
               <span className="leading-relaxed">{s.text}</span>
