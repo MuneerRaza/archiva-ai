@@ -2,7 +2,7 @@
 
 > Name: **Archiva.ai**
 > Last updated: 2026-02-26
-> Status: Planning — all pillars finalized, ready for implementation
+> Status: Original design plan (February 2026). The current code has moved on in places.
 
 ---
 
@@ -63,7 +63,7 @@ Target verticals: law firms, hospitals, research teams, financial firms, any kno
 | Archives | ZIP, RAR (extract and process contents) |
 
 ### 3.4 AI Agent
-- Streaming responses with visible tool calls (like Claude Code)
+- Streaming responses with visible tool calls
 - Multi-turn conversations with session memory
 - Task decomposition for complex queries
 - Cross-document reasoning: correlations, patterns, timelines
@@ -1135,7 +1135,7 @@ Sequential — each phase builds on the previous.
 
 - `[2026-02-25] Name — Archiva.ai. "Archive + AI". Domain available, no direct competitor conflict. Professional, communicates CMS + intelligence.`
 - `[2026-02-25] Backend — FastAPI (Python 3.12+). Fully async. No debate.`
-- `[2026-02-25] Frontend — Next.js 15 + TypeScript + shadcn/ui + Tailwind CSS. Dark theme, minimal, dashboard-style (Notion/Linear vibe). User has 0% web frontend experience — Claude Code owns full responsibility for frontend implementation. ALL frontend code must follow: strict TypeScript (no any), component-based architecture, fully responsive, accessible (a11y), highly maintainable, configurable via props/constants (no hardcoded values), consistent naming conventions, proper error boundaries, loading states everywhere, clean separation of concerns (components / hooks / lib / stores). Code must be production-grade from day 1 — no shortcuts, no "fix later" comments.`
+- `[2026-02-25] Frontend — Next.js 15 + TypeScript + shadcn/ui + Tailwind CSS. Dark theme, minimal, dashboard-style (Notion/Linear vibe). Standards: strict TypeScript (no any), component-based architecture, fully responsive, accessible (a11y), highly maintainable, configurable via props/constants (no hardcoded values), consistent naming conventions, proper error boundaries, loading states everywhere, clean separation of concerns (components / hooks / lib / stores).`
 - `[2026-02-25] Database — Supabase (PostgreSQL + pgvector + Auth + Storage). NOT using Supabase JS client or PostgREST for data queries — connecting directly via asyncpg from FastAPI for maximum speed. Supabase used for: hosting Postgres, Auth (JWT), Storage (CDN + signed URLs), Dashboard (visual admin). If performance becomes an issue on Pro plan, migrate DB to self-hosted Postgres — zero code changes since we use standard asyncpg, not Supabase-specific queries.`
 - `[2026-02-25] Cache — Redis (Upstash) planned for later, NOT in MVP. Skip for now, Postgres with proper indexes is enough initially. Add when: repeated data access patterns emerge, multiple users hitting same data, or rate limiting needed.`
 - `[2026-02-25] Storage Architecture — Three layers:`
@@ -1143,7 +1143,7 @@ Sequential — each phase builds on the previous.
   - `Backend storage (raw files): MVP = Cloudflare R2 (10GB free, zero egress). Abstracted via StorageBackend interface.`
   - `Processed data (chunks, metadata): ALWAYS Supabase PostgreSQL.`
 - `[2026-02-25] LLM Providers — Abstracted from day 1. v1: Ollama + vLLM. Later: Gemini, OpenAI, Groq. Model not locked — best available agentic LLM at runtime.`
-- `[2026-02-25] Agent Framework — Pydantic AI (not LangGraph). Claude Code-style loop, not graph-based workflows. LLM decides tool order via tool selection. PII/transcription/translation are services behind tools, not nodes. Sophisticated features (HITL, subagents, context offloading) built as custom middleware.`
+- `[2026-02-25] Agent Framework — Pydantic AI (not LangGraph). Tool-calling loop, not graph-based workflows. LLM decides tool order via tool selection. PII/transcription/translation are services behind tools, not nodes. Sophisticated features (HITL, subagents, context offloading) built as custom middleware.`
 - `[2026-02-26] Search & Retrieval Strategy — Layered approach. Scope narrowing first, then search. MVP: BM25 (tsvector) + fuzzy (pg_trgm) + LLM summaries + structure. No vectors in MVP.`
 - `[2026-02-26] Agent Tools (V1) — 4 tools: browse, get_info, search, read. Minimal params, Pydantic AI validates + auto-retries.`
 - `[2026-02-26] Workspace Model — Workspaces in v1. Org → Workspaces → Folders → Files. Fully isolated, no cross-workspace queries. workspace_id injected via session context, not a tool param.`
